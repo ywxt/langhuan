@@ -51,20 +51,29 @@ pub enum Step {
     },
 }
 
-/// Read the step a reducer returned from its live result object.
-pub fn read_step<'js>(ctx: &Ctx<'js>, value: &JsValue<'js>) -> Result<Step> {
-    Step::from_js(ctx, value.clone()).map_err(|error| labeled("invalid feed step", error))
+/// A handler result must own its data after the realm lock is released.
+/// Decoding can also raise a host error, e.g. an expected login failure.
+pub trait FromReturn: Sized {
+    fn decode(value: &JsValue<'_>) -> Result<Self>;
+}
+
+impl FromReturn for Step {
+    fn decode(value: &JsValue<'_>) -> Result<Self> {
+        value
+            .get()
+            .map_err(|error| labeled("invalid feed step", error))
+    }
 }
 
 impl<'js> FromJs<'js> for Step {
     fn from_js(ctx: &Ctx<'js>, value: JsValue<'js>) -> JsResult<Self> {
         let fields = Fields::new(value, "Step")?;
-        let step_type = fields.required_string("type")?;
+        let step_type: String = fields.required("type")?;
         match step_type.as_str() {
             "request" => {
-                let request_object = fields.required_object("request")?;
+                let request_object = fields.required::<rquickjs::Object>("request")?;
                 let request = HttpRequest::from_js(ctx, request_object.into_value())?;
-                let cache_key = fields.optional_string("cache_key")?;
+                let cache_key: Option<String> = fields.optional("cache_key")?;
                 if cache_key
                     .as_ref()
                     .is_some_and(|key| key.is_empty() || key.len() > 128)
@@ -79,7 +88,7 @@ impl<'js> FromJs<'js> for Step {
                 })
             }
             "compute" => {
-                let programs = fields.string_array("programs")?;
+                let programs = read_programs(&fields)?;
                 let input = js_to_jsdata(&fields.value("input")?)
                     .map_err(|error| fields.conversion_error("input", error))?;
                 let next_state = read_next_state(ctx, &fields)?;
@@ -90,9 +99,9 @@ impl<'js> FromJs<'js> for Step {
                 })
             }
             "webview" => {
-                let url = fields.required_string("url")?;
-                let title = fields.optional_string("title")?;
-                let user_agent = fields.required_string("user_agent")?;
+                let url = fields.required("url")?;
+                let title = fields.optional("title")?;
+                let user_agent = fields.required("user_agent")?;
                 let next_state = read_next_state(ctx, &fields)?;
                 Ok(Step::Webview {
                     url,
@@ -102,21 +111,46 @@ impl<'js> FromJs<'js> for Step {
                 })
             }
             "complete" => Ok(Step::Complete {
-                result: fields.required_json(ctx, "result")?,
+                result: fields.required("result")?,
                 next_cursor: fields
-                    .optional_json(ctx, "next_cursor")?
+                    .optional("next_cursor")?
                     .as_ref()
                     .map(JsData::from_json),
             }),
 
             "fail" => {
-                let code = fields.required_string("code")?;
-                let message = fields.required_string("message")?;
+                let code = fields.required("code")?;
+                let message = fields.required("message")?;
                 Ok(Step::Fail { code, message })
             }
             other => Err(fields.invalid(format!("unknown step type {other:?}"))),
         }
     }
+}
+
+fn read_programs(fields: &Fields<'_>) -> JsResult<Vec<String>> {
+    use super::super::sandbox::{MAX_COMPUTE_PROGRAMS, MAX_COMPUTE_SOURCE_BYTES};
+    let value = fields.value("programs")?;
+    if value.is_undefined() {
+        return Err(fields.missing("programs"));
+    }
+    let array = value
+        .into_array()
+        .ok_or_else(|| fields.error("programs", "must be an array of strings"))?;
+    let len = super::convert::bounded_len(&array, MAX_COMPUTE_PROGRAMS)
+        .ok_or_else(|| fields.error("programs", "exceeds the program limit"))?;
+    let mut budget = MAX_COMPUTE_SOURCE_BYTES;
+    let mut programs = Vec::with_capacity(len);
+    for index in 0..len {
+        let text = array
+            .get::<String>(index)
+            .map_err(|_| fields.error("programs", "must contain only strings"))?;
+        budget = budget
+            .checked_sub(text.len())
+            .ok_or_else(|| fields.error("programs", "exceeds the size limit"))?;
+        programs.push(text);
+    }
+    Ok(programs)
 }
 
 fn read_next_state<'js>(ctx: &Ctx<'js>, fields: &Fields<'js>) -> JsResult<Option<OpaqueJsValue>> {
@@ -131,19 +165,20 @@ fn read_next_state<'js>(ctx: &Ctx<'js>, fields: &Fields<'js>) -> JsResult<Option
 // Requests
 // ---------------------------------------------------------------------------
 
-/// Read the object `login.patchRequest` returned.
-pub fn read_patched_request(value: &JsValue<'_>) -> Result<HttpRequest> {
-    HttpRequest::from_js(value.ctx(), value.clone())
-        .map_err(|error| labeled("invalid patched request", error))
+impl FromReturn for HttpRequest {
+    fn decode(value: &JsValue<'_>) -> Result<Self> {
+        value
+            .get()
+            .map_err(|error| labeled("invalid patched request", error))
+    }
 }
 
-/// Request headers are a string map; request bodies are optional Uint8Array.
 impl<'js> FromJs<'js> for HttpRequest {
-    fn from_js(ctx: &Ctx<'js>, value: JsValue<'js>) -> JsResult<Self> {
+    fn from_js(_ctx: &Ctx<'js>, value: JsValue<'js>) -> JsResult<Self> {
         let fields = Fields::new(value, "HttpRequest")?;
-        let url = fields.required_string("url")?;
+        let url = fields.required("url")?;
         let method = fields
-            .optional_string("method")?
+            .optional("method")?
             .unwrap_or_else(|| "GET".to_owned());
         // Requests no longer carry `params`; scripts build the full URL.
         // Reject the removed field instead of silently dropping it. The
@@ -154,7 +189,7 @@ impl<'js> FromJs<'js> for HttpRequest {
         }
         let headers = read_headers(&fields)?;
         let body = fields
-            .optional_bytes(ctx, "body")?
+            .optional::<Vec<u8>>("body")?
             .map(|bytes| HttpBody(bytes.into()));
         Ok(HttpRequest {
             url,
@@ -192,46 +227,62 @@ fn read_headers(fields: &Fields<'_>) -> JsResult<Vec<(String, String)>> {
 // Authentication results
 // ---------------------------------------------------------------------------
 
-/// Read the object `login.entry` returned.
-pub fn read_auth_entry(value: &JsValue<'_>) -> Result<AuthEntry> {
-    AuthEntry::from_js(value.ctx(), value.clone())
-        .map_err(|error| labeled("invalid auth entry", error))
+impl FromReturn for AuthEntry {
+    fn decode(value: &JsValue<'_>) -> Result<Self> {
+        value
+            .get()
+            .map_err(|error| labeled("invalid auth entry", error))
+    }
 }
 
 impl<'js> FromJs<'js> for AuthEntry {
     fn from_js(_ctx: &Ctx<'js>, value: JsValue<'js>) -> JsResult<Self> {
         let fields = Fields::new(value, "AuthEntry")?;
         Ok(AuthEntry {
-            url: fields.required_string("url")?,
-            title: fields.optional_string("title")?,
-            user_agent: fields.required_string("user_agent")?,
+            url: fields.required("url")?,
+            title: fields.optional("title")?,
+            user_agent: fields.required("user_agent")?,
         })
     }
 }
 
 /// Read what `login.parse` returned: either a fail step the host lifts into
 /// an expected error, or the auth payload as JSON.
-pub fn read_auth_result<'js>(ctx: &Ctx<'js>, value: &JsValue<'js>) -> Result<Value> {
-    if let Some(object) = value.clone().into_object()
-        && let Ok(step_type) = object.get::<_, String>("type")
-        && step_type == "fail"
-    {
-        let Step::Fail { code, message } = read_step(ctx, value)? else {
-            unreachable!()
-        };
-        return Err(Error::expected(
-            ExpectedErrorCode::from_code(&code),
-            message,
-        ));
+pub struct ParsedAuth(pub Value);
+
+impl FromReturn for ParsedAuth {
+    fn decode(value: &JsValue<'_>) -> Result<Self> {
+        if let Some(object) = value.as_object()
+            && let Ok(step_type) = object.get::<_, String>("type")
+            && step_type == "fail"
+        {
+            // A JS getter can return a different tag on its next read.
+            // Decode the fields directly after checking the tag once.
+            let read = || -> JsResult<(String, String)> {
+                let fields = Fields::new(value.clone(), "Step")?;
+                Ok((fields.required("code")?, fields.required("message")?))
+            };
+            let (code, message) = read().map_err(|e| labeled("invalid feed step", e))?;
+            return Err(Error::expected(
+                ExpectedErrorCode::from_code(&code),
+                message,
+            ));
+        }
+        match js_to_json(value) {
+            Ok(Some(value)) => Ok(Self(value)),
+            Ok(None) => Err(Error::javascript(
+                "invalid authentication result: method returned undefined",
+            )),
+            Err(error) => Err(Error::javascript(format!(
+                "invalid authentication result: {error}"
+            ))),
+        }
     }
-    match js_to_json(ctx, value) {
-        Ok(Some(value)) => Ok(value),
-        Ok(None) => Err(Error::javascript(
-            "invalid authentication result: method returned undefined",
-        )),
-        Err(error) => Err(Error::javascript(format!(
-            "invalid authentication result: {error}"
-        ))),
+}
+
+impl FromReturn for JsData {
+    fn decode(value: &JsValue<'_>) -> Result<Self> {
+        js_to_jsdata(value)
     }
 }
 
@@ -258,7 +309,7 @@ mod tests {
         let mut sandbox = Sandbox::new(Duration::from_secs(5)).unwrap();
         let object = sandbox.eval_object(code).unwrap();
         let error = object
-            .with_realm(|ctx, object| Ok(read_step(&ctx, &object.into_value())))
+            .with_realm(|_ctx, object| Ok(Step::decode(&object.into_value())))
             .expect_err("step unexpectedly read");
         javascript_message(error)
     }
@@ -269,7 +320,7 @@ mod tests {
         let mut sandbox = Sandbox::new(Duration::from_secs(5)).unwrap();
         let object = sandbox.eval_object(code).unwrap();
         let error = object
-            .with_realm(|_ctx, object| Ok(read_patched_request(&object.into_value())))
+            .with_realm(|_ctx, object| Ok(HttpRequest::decode(&object.into_value())))
             .expect_err("request unexpectedly read");
         javascript_message(error)
     }
@@ -332,8 +383,8 @@ mod tests {
             .eval_object("({type:'compute', programs:['export default typeof input']})")
             .unwrap();
         object
-            .with_realm(|ctx, object| {
-                let step = read_step(&ctx, &object.into_value()).unwrap();
+            .with_realm(|_ctx, object| {
+                let step = Step::decode(&object.into_value()).unwrap();
                 assert!(matches!(
                     step,
                     Step::Compute {
@@ -366,11 +417,11 @@ mod tests {
             .eval_object("({type:'complete', result:null, next_cursor:{page:2}})")
             .unwrap();
         object
-            .with_realm(|ctx, object| {
+            .with_realm(|_ctx, object| {
                 let Step::Complete {
                     result,
                     next_cursor,
-                } = read_step(&ctx, &object.into_value()).unwrap()
+                } = Step::decode(&object.into_value()).unwrap()
                 else {
                     panic!("expected complete step");
                 };
@@ -408,7 +459,7 @@ mod tests {
             .eval_object("({url:'https://example.com', params: null})")
             .unwrap();
         object
-            .with_realm(|_ctx, object| Ok(read_patched_request(&object.into_value())))
+            .with_realm(|_ctx, object| Ok(HttpRequest::decode(&object.into_value())))
             .unwrap();
     }
 
@@ -427,7 +478,7 @@ mod tests {
         let error = object
             .with_realm(|ctx, _object| {
                 let value: JsValue = ctx.eval("5")?;
-                Ok(read_step(&ctx, &value))
+                Ok(Step::decode(&value))
             })
             .expect_err("step unexpectedly read");
         assert_eq!(

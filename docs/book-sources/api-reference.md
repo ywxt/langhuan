@@ -977,6 +977,58 @@ Compression.inflateRaw(data: Uint8Array): Uint8Array;
 Each function requires `data: Uint8Array` and returns a new `Uint8Array`.
 Decompression aborts if output would exceed 32 MiB.
 
+## `langhuan:wasm`
+
+Load a small, self-contained wasm32 binary once at feed module scope. The
+example increments the first byte and returns a new array containing 5 and 255.
+
+```js
+import { Bytes } from "langhuan:encoding";
+import { Wasm } from "langhuan:wasm";
+
+const demo = Wasm.load(Bytes.fromBase64(
+  "AGFzbQEAAAABDAJgAX8Bf2ACf38BfgMDAgABBQMBAAEHHgMGbWVtb3J5AgAFYWxsb2MAAAlpbmNyZW1lbnQAAQoeAgQAQQALFwAgAQRAIAAgAC0AAEEBajoAAAsgAa0L"
+));
+const output = demo.call("increment", new Uint8Array([4, 255]));
+```
+
+`Wasm.load(bytes)` accepts a Uint8Array. Identical bytes reuse compiled code
+within this feed. `handle.call(name, bytes)` runs synchronously with a fresh
+instance and returns a Uint8Array. It does not require a reducer step or
+`next_state`. Calls share neither guest memory nor mutable globals. Use a
+single call for a batch of data to amortize instantiation and copy costs.
+
+### Guest interface
+
+The binary must have no imports. Export one linear memory named `memory`,
+an allocator `alloc(length: i32) -> i32`, and one or more functions
+`name(pointer: i32, length: i32) -> i64`. The host copies the input to
+the returned address before calling the named function. The high 32 bits
+of the result hold the unsigned output address and the low 32 bits hold
+its unsigned length. In-place output is allowed. The host copies the result
+before discarding the instance. No deallocation export is needed.
+
+The example above was assembled from this complete WebAssembly text module.
+The zero address works here because there are no guest data segments and
+the example fits in one 64 KiB page.
+
+```wat
+(module
+  (memory (export "memory") 1)
+  (func (export "alloc") (param i32) (result i32) i32.const 0)
+  (func (export "increment") (param i32 i32) (result i64)
+    local.get 1
+    if
+      local.get 0 local.get 0 i32.load8_u i32.const 1 i32.add i32.store8
+    end
+    local.get 1 i64.extend_i32_u))
+```
+
+Malformed binaries, forbidden imports, missing or incompatible exports,
+traps, invalid buffer ranges and resource limits raise JavaScript exceptions.
+See [sandbox limits](sandbox.md#resource-limits). Only feed modules can
+import this API. The disposable JavaScript compute realm cannot.
+
 ## `langhuan:protobuf`
 
 Available in feed and compute realms.

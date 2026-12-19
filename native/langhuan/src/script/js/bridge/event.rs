@@ -29,7 +29,7 @@ impl std::fmt::Debug for OpaqueJsValue {
     }
 }
 
-// SAFETY: the persistent is only restored inside `JsObject::with_realm`,
+// SAFETY: the persistent is only restored inside `JsFunction::call`,
 // which serializes all context access behind one mutex. Moving the wrapper
 // between threads never touches the QuickJS heap.
 unsafe impl Send for OpaqueJsValue {}
@@ -68,7 +68,7 @@ pub struct OperationSpec<'a> {
 /// exclusive; `None` means this is the first call.
 pub enum StepOutcome {
     Response(HttpResponse),
-    Compute(OpaqueJsValue),
+    Compute(JsData),
     Webview(WebviewSnapshot),
 }
 
@@ -84,24 +84,25 @@ pub struct Round<'a> {
 ///
 /// Absent round data reads as `undefined`, so scripts test it with loose
 /// equality (`event.state == null`), which matches `null` as well.
-pub fn build_event<'js>(
-    ctx: &Ctx<'js>,
-    operation: &OperationSpec<'_>,
-    round: &Round<'_>,
-) -> rquickjs::Result<JsValue<'js>> {
-    let event = Object::new(ctx.clone())?;
-    event.set("operation", operation.kind)?;
-    event.set("input", operation.input)?;
-    event.set("cursor", round.cursor)?;
-    event.set("state", round.state.as_ref())?;
-    match round.outcome.as_ref() {
-        Some(StepOutcome::Response(response)) => event.set("response", response)?,
-        Some(StepOutcome::Compute(compute)) => event.set("compute", compute)?,
-        Some(StepOutcome::Webview(webview)) => event.set("webview", webview)?,
-        None => {}
+pub struct Event<'a>(pub OperationSpec<'a>, pub Round<'a>);
+
+impl<'js> IntoJs<'js> for Event<'_> {
+    fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<JsValue<'js>> {
+        let Self(operation, round) = self;
+        let event = Object::new(ctx.clone())?;
+        event.set("operation", operation.kind)?;
+        event.set("input", operation.input)?;
+        event.set("cursor", round.cursor)?;
+        event.set("state", round.state.as_ref())?;
+        match round.outcome.as_ref() {
+            Some(StepOutcome::Response(response)) => event.set("response", response)?,
+            Some(StepOutcome::Compute(compute)) => event.set("compute", compute)?,
+            Some(StepOutcome::Webview(webview)) => event.set("webview", webview)?,
+            None => {}
+        }
+        event.set("auth", round.auth.map(JsData::from_json))?;
+        Ok(event.into_value())
     }
-    event.set("auth", round.auth.map(JsData::from_json))?;
-    Ok(event.into_value())
 }
 
 // ---------------------------------------------------------------------------

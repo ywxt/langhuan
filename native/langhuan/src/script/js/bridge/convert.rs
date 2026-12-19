@@ -159,190 +159,186 @@ impl<'js> IntoJs<'js> for JsData {
     }
 }
 
-/// Materialize a live JavaScript value as [`JsData`].
-///
-/// Rejects functions, symbols, and BigInt because they cannot be copied
-/// across realms. Function-valued object properties are skipped, matching
-/// how `JSON.stringify` drops them.
-pub fn js_to_jsdata(value: &JsValue<'_>) -> Result<JsData> {
-    let data = js_to_jsdata_inner(value)?;
-    if data.measure() > MAX_BRIDGE_BYTES {
-        return Err(Error::javascript("JavaScript value exceeds the size limit"));
-    }
-    Ok(data)
+/// An owned conversion may leave the realm. JSON and inter-realm data use
+/// the same traversal but differ on missing values, bytes and toJSON.
+trait Tree: Sized {
+    const JSON: bool;
+    fn scalar(value: JsData) -> Self;
+    fn array(items: Vec<Self>) -> Self;
+    fn object(entries: Vec<(String, Self)>) -> Self;
 }
 
-fn js_to_jsdata_inner(value: &JsValue<'_>) -> Result<JsData> {
-    if value.is_undefined() {
-        return Ok(JsData::Undefined);
+impl Tree for JsData {
+    const JSON: bool = false;
+    fn scalar(value: JsData) -> Self {
+        value
     }
-    if value.is_null() {
-        return Ok(JsData::Null);
+    fn array(items: Vec<Self>) -> Self {
+        Self::Arr(items)
     }
-    if value.is_bool() {
-        return Ok(JsData::Bool(value.as_bool().unwrap_or(false)));
+    fn object(entries: Vec<(String, Self)>) -> Self {
+        Self::Obj(entries)
     }
-    if value.is_int() {
-        return Ok(JsData::Int(value.as_int().unwrap_or(0)));
+}
+
+impl Tree for Value {
+    const JSON: bool = true;
+    fn scalar(value: JsData) -> Self {
+        value.into_json()
     }
-    if value.is_float() {
-        return Ok(JsData::Num(value.as_float().unwrap_or(f64::NAN)));
+    fn array(items: Vec<Self>) -> Self {
+        Self::Array(items)
     }
-    if value.is_string() {
-        let text = value
-            .get::<String>()
-            .map_err(|_| Error::javascript("a string value could not be read"))?;
-        return Ok(JsData::Str(text));
+    fn object(entries: Vec<(String, Self)>) -> Self {
+        Self::Object(entries.into_iter().collect())
     }
-    if value.is_big_int() {
-        return Err(Error::javascript(
-            "BigInt values are not supported; convert them with String() first",
-        ));
-    }
-    if let Some(bytes) = u8_to_bytes(value) {
-        return Ok(JsData::Bytes(bytes));
-    }
-    if value.is_array() {
-        let array = value
-            .clone()
-            .into_array()
-            .ok_or_else(|| Error::javascript("an array value could not be materialized"))?;
-        let mut items = Vec::with_capacity(array.len());
-        for element in array.iter::<JsValue>() {
-            let element = element
-                .map_err(|error| Error::javascript(format!("array iteration failed: {error}")))?;
-            items.push(js_to_jsdata_inner(&element)?);
+}
+
+#[derive(Default)]
+struct Decoder<'js> {
+    parents: Vec<JsValue<'js>>,
+    size: usize,
+    nodes: usize,
+}
+
+const MAX_DEPTH: usize = 64;
+const MAX_NODES: usize = 256 * 1024;
+
+/// Read length once through the fallible object API. QuickJS can represent
+/// an array length as a float outside the i32 range assumed by Array::len.
+pub(super) fn bounded_len(array: &Array<'_>, limit: usize) -> Option<usize> {
+    let n = array.as_object().get::<_, f64>("length").ok()?;
+    (n >= 0.0 && n <= limit as f64 && n.fract() == 0.0).then_some(n as usize)
+}
+
+impl<'js> Decoder<'js> {
+    fn charge(&mut self, bytes: usize) -> Result<()> {
+        if bytes > MAX_BRIDGE_BYTES - self.size {
+            return Err(Error::javascript("JavaScript value exceeds the size limit"));
         }
-        return Ok(JsData::Arr(items));
+        self.size += bytes;
+        Ok(())
     }
-    if value.is_function() {
-        return Err(Error::javascript(
-            "functions cannot be copied across realms",
-        ));
+
+    fn read<T: Tree>(&mut self, value: &JsValue<'js>) -> Result<Option<T>> {
+        self.nodes += 1;
+        if self.nodes > MAX_NODES {
+            return Err(Error::javascript("JavaScript value exceeds the node limit"));
+        }
+        let scalar = if value.is_undefined() {
+            if T::JSON {
+                return Ok(None);
+            }
+            JsData::Undefined
+        } else if value.is_null() {
+            JsData::Null
+        } else if let Some(v) = value.as_bool() {
+            JsData::Bool(v)
+        } else if let Some(v) = value.as_int() {
+            JsData::Int(v)
+        } else if let Some(v) = value.as_float() {
+            JsData::Num(v)
+        } else if let Some(v) = value.as_string() {
+            JsData::Str(
+                v.to_string()
+                    .map_err(|_| Error::javascript("a string value could not be read"))?,
+            )
+        } else if value.is_big_int() {
+            return Err(Error::javascript(
+                "BigInt values are not supported; convert them with String() first",
+            ));
+        } else if value.is_function() || value.is_symbol() {
+            if T::JSON && !self.parents.is_empty() {
+                return Ok(None);
+            }
+            return Err(Error::javascript(match (T::JSON, value.is_function()) {
+                (true, true) => {
+                    "functions cannot be returned to the host; return plain data instead"
+                }
+                (true, false) => "symbols cannot be returned to the host",
+                (false, true) => "functions cannot be copied across realms",
+                (false, false) => "symbols cannot be copied across realms",
+            }));
+        } else if let Some(object) = value.as_object() {
+            if let Some(bytes) = object.as_typed_array::<u8>() {
+                if T::JSON {
+                    return Err(Error::javascript(
+                        "Uint8Array values cannot be returned to the host; decode them with TextDecoder or encode them with Bytes.toBase64/Bytes.toHex first",
+                    ));
+                }
+                JsData::Bytes(
+                    copy_bytes(bytes, MAX_BRIDGE_BYTES - self.size)
+                        .map_err(Error::javascript)?
+                        .into(),
+                )
+            } else {
+                if self.parents.len() >= MAX_DEPTH {
+                    return Err(Error::javascript(
+                        "JavaScript value exceeds the depth limit",
+                    ));
+                }
+                if self.parents.contains(value) {
+                    return Err(Error::javascript("cyclic JavaScript value"));
+                }
+                self.parents.push(value.clone());
+                let result = self.container::<T>(object);
+                self.parents.pop();
+                return result;
+            }
+        } else {
+            return Err(Error::javascript("unsupported JavaScript value"));
+        };
+        self.charge(scalar.measure())?;
+        Ok(Some(T::scalar(scalar)))
     }
-    if let Some(object) = value.clone().into_object() {
+
+    fn container<T: Tree>(&mut self, object: &Object<'js>) -> Result<Option<T>> {
+        if let Some(array) = object.as_array() {
+            let len = bounded_len(array, MAX_NODES - self.nodes)
+                .ok_or_else(|| Error::javascript("JavaScript array exceeds the node limit"))?;
+            self.charge(len)?;
+            let mut items = Vec::with_capacity(len.min(1024));
+            for index in 0..len {
+                let item = array
+                    .get::<JsValue>(index)
+                    .map_err(|e| Error::javascript(format!("array iteration failed: {e}")))?;
+                items.push(self.read(&item)?.unwrap_or_else(|| T::scalar(JsData::Null)));
+            }
+            return Ok(Some(T::array(items)));
+        }
+        if T::JSON {
+            let method: JsValue = object.get("toJSON").map_err(js_call_error)?;
+            if let Some(function) = method.as_function() {
+                let converted = function
+                    .call((rquickjs::function::This(object.clone()),))
+                    .map_err(js_call_error)?;
+                return self.read(&converted);
+            }
+        }
         let mut entries = Vec::new();
         for entry in object.props::<String, JsValue>() {
-            let (key, prop) = entry
-                .map_err(|error| Error::javascript(format!("object iteration failed: {error}")))?;
-            // Function-valued properties are dropped, like JSON.stringify.
+            let (key, prop) =
+                entry.map_err(|e| Error::javascript(format!("object iteration failed: {e}")))?;
             if prop.is_function() {
                 continue;
             }
-            entries.push((key, js_to_jsdata_inner(&prop)?));
-        }
-        return Ok(JsData::Obj(entries));
-    }
-    Err(Error::javascript("symbols cannot be copied across realms"))
-}
-
-// ---------------------------------------------------------------------------
-// JSON conversion
-// ---------------------------------------------------------------------------
-
-/// Convert a JavaScript value to JSON the way `JSON.stringify` would:
-/// `undefined` and functions are dropped (or rendered `null` inside arrays),
-/// objects with a `toJSON` method are converted through it, and non-finite
-/// numbers become `null`.
-///
-/// Returns `None` when the value would be dropped entirely. Typed arrays are
-/// rejected with guidance instead of being mangled.
-pub fn js_to_json<'js>(ctx: &Ctx<'js>, value: &JsValue<'js>) -> Result<Option<Value>> {
-    if value.is_function() {
-        return Err(Error::javascript(
-            "functions cannot be returned to the host; return plain data instead",
-        ));
-    }
-    if value.is_symbol() {
-        return Err(Error::javascript("symbols cannot be returned to the host"));
-    }
-    let mut size = 0usize;
-    convert_to_json(ctx, value, &mut size)
-}
-
-fn convert_to_json<'js>(
-    ctx: &Ctx<'js>,
-    value: &JsValue<'js>,
-    size: &mut usize,
-) -> Result<Option<Value>> {
-    if value.is_undefined() {
-        return Ok(None);
-    }
-    if value.is_null() {
-        return Ok(Some(Value::Null));
-    }
-    if value.is_bool() {
-        bump_json_size(size, 5)?;
-        return Ok(Some(Value::Bool(value.as_bool().unwrap_or(false))));
-    }
-    if value.is_int() {
-        bump_json_size(size, 8)?;
-        let int = value.as_int().unwrap_or(0);
-        return Ok(Some(Value::Number(serde_json::Number::from(i64::from(
-            int,
-        )))));
-    }
-    if value.is_float() {
-        bump_json_size(size, 8)?;
-        let number = value.as_float().unwrap_or(f64::NAN);
-        // JSON renders non-finite numbers as null.
-        return Ok(Some(json_number(number)));
-    }
-    if value.is_string() {
-        let text = value
-            .get::<String>()
-            .map_err(|_| Error::javascript("a string value could not be read"))?;
-        bump_json_size(size, text.len())?;
-        return Ok(Some(Value::String(text)));
-    }
-    if value.is_big_int() {
-        return Err(Error::javascript(
-            "BigInt values cannot be converted to JSON; use .toString() first",
-        ));
-    }
-    if u8_to_bytes(value).is_some() {
-        return Err(Error::javascript(
-            "Uint8Array values cannot be returned to the host; decode them with \
-             TextDecoder or encode them with Bytes.toBase64/Bytes.toHex first",
-        ));
-    }
-    if value.is_array() {
-        let array = value
-            .clone()
-            .into_array()
-            .ok_or_else(|| Error::javascript("an array value could not be read"))?;
-        let mut items = Vec::with_capacity(array.len());
-        for element in array.iter::<JsValue>() {
-            let element = element
-                .map_err(|error| Error::javascript(format!("array iteration failed: {error}")))?;
-            // Undefined slots and functions become null, like JSON.stringify.
-            let converted = convert_to_json(ctx, &element, size)?.unwrap_or(Value::Null);
-            bump_json_size(size, 1)?;
-            items.push(converted);
-        }
-        return Ok(Some(Value::Array(items)));
-    }
-    if let Some(object) = value.clone().into_object() {
-        // Honor toJSON like JSON.stringify does (this covers Date).
-        if let Ok(to_json) = object.get::<_, rquickjs::Function>("toJSON") {
-            let mut arguments = rquickjs::function::Args::new(ctx.clone(), 0);
-            arguments.this(object.clone()).map_err(js_call_error)?;
-            let converted = to_json.call_arg(arguments).map_err(js_call_error)?;
-            return convert_to_json(ctx, &converted, size);
-        }
-        let mut entries = Vec::new();
-        for entry in object.props::<String, JsValue>() {
-            let (key, prop) = entry
-                .map_err(|error| Error::javascript(format!("object iteration failed: {error}")))?;
-            // Function-valued properties are dropped, like JSON.stringify.
-            if let Some(converted) = convert_to_json(ctx, &prop, size)? {
-                bump_json_size(size, key.len() + 16)?;
+            if let Some(converted) = self.read(&prop)? {
+                self.charge(key.len() + 8)?;
                 entries.push((key, converted));
             }
         }
-        return Ok(Some(Value::Object(entries.into_iter().collect())));
+        Ok(Some(T::object(entries)))
     }
-    Ok(None)
+}
+
+pub fn js_to_jsdata(value: &JsValue<'_>) -> Result<JsData> {
+    Decoder::default()
+        .read(value)?
+        .ok_or_else(|| Error::javascript("unsupported JavaScript value"))
+}
+
+pub fn js_to_json(value: &JsValue<'_>) -> Result<Option<Value>> {
+    Decoder::default().read(value)
 }
 
 // JavaScript Number has one public numeric type. QuickJS may internally tag
@@ -356,18 +352,6 @@ fn json_number(number: f64) -> Value {
     }
 }
 
-fn bump_json_size(size: &mut usize, addition: usize) -> Result<()> {
-    *size = size
-        .checked_add(addition)
-        .ok_or_else(|| Error::javascript("JavaScript result exceeds the size limit"))?;
-    if *size > MAX_BRIDGE_BYTES {
-        return Err(Error::javascript(
-            "JavaScript result exceeds the size limit",
-        ));
-    }
-    Ok(())
-}
-
 fn js_call_error(error: rquickjs::Error) -> Error {
     Error::javascript(format!("calling toJSON failed: {error}"))
 }
@@ -376,31 +360,35 @@ fn js_call_error(error: rquickjs::Error) -> Error {
 // Byte helpers
 // ---------------------------------------------------------------------------
 
-/// Copy the bytes of a `Uint8Array` value, or `None` if the value is not a
-/// byte array (detached buffers included).
-pub fn u8_to_bytes(value: &JsValue<'_>) -> Option<Bytes> {
-    let typed = TypedArray::<u8>::from_value(value.clone()).ok()?;
-    // SAFETY: no JavaScript runs while the slice is borrowed; the bytes are
-    // copied immediately.
-    let slice = unsafe { typed.as_bytes()? };
-    Some(Bytes::copy_from_slice(slice))
-}
-
 /// Create a `Uint8Array` value from raw bytes.
 pub fn bytes_to_u8array<'js>(ctx: &Ctx<'js>, bytes: &[u8]) -> rquickjs::Result<JsValue<'js>> {
     Ok(TypedArray::<u8>::new_copy(ctx.clone(), bytes)?.into_value())
 }
 
-/// Copy the bytes of a typed array argument, rejecting detached buffers.
-pub fn typed_bytes<'js>(ctx: &Ctx<'js>, data: &TypedArray<'js, u8>) -> rquickjs::Result<Vec<u8>> {
-    // SAFETY: no JavaScript runs while the slice is borrowed.
-    match unsafe { data.as_bytes() } {
-        Some(slice) => Ok(slice.to_vec()),
-        None => Err(rquickjs::Exception::throw_message(
-            ctx,
-            "expected a Uint8Array, got a detached buffer",
-        )),
+/// The only borrowed buffer access in the bridge. No JS calls or callbacks
+/// may occur before the copy completes.
+pub(super) fn copy_bytes(
+    data: &TypedArray<'_, u8>,
+    limit: usize,
+) -> std::result::Result<Vec<u8>, &'static str> {
+    // SAFETY: the slice is used only for length checking and immediate copying.
+    let bytes = unsafe { data.as_bytes() }.ok_or("must not be a detached buffer")?;
+    if bytes.len() > limit {
+        return Err("byte array exceeds the size limit");
     }
+    Ok(bytes.to_vec())
+}
+
+pub fn bounded_bytes<'js>(
+    ctx: &Ctx<'js>,
+    data: &TypedArray<'js, u8>,
+    limit: usize,
+) -> rquickjs::Result<Vec<u8>> {
+    copy_bytes(data, limit).map_err(|msg| rquickjs::Exception::throw_message(ctx, msg))
+}
+
+pub fn typed_bytes<'js>(ctx: &Ctx<'js>, data: &TypedArray<'js, u8>) -> rquickjs::Result<Vec<u8>> {
+    bounded_bytes(ctx, data, usize::MAX)
 }
 
 #[cfg(test)]
@@ -428,5 +416,43 @@ mod tests {
             JsData::Bytes(Bytes::from_static(&[7; 100])),
         )]);
         assert!(data.measure() >= 100);
+    }
+
+    #[test]
+    fn both_targets_reject_cycles_deep_trees_and_sparse_arrays() {
+        let runtime = rquickjs::Runtime::new().unwrap();
+        let context = rquickjs::Context::full(&runtime).unwrap();
+        context.with(|ctx| {
+            for (source, expected) in [
+                ("(()=>{const a={};a.self=a;return a})()", "cyclic"),
+                (
+                    "(()=>{let a=1;for(let i=0;i<70;i++)a=[a];return a})()",
+                    "depth limit",
+                ),
+                ("new Array(4294967295)", "node limit"),
+                ("Array(17).fill(new Uint8Array(1048576))", "size limit"),
+            ] {
+                let value: JsValue = ctx.eval(source).unwrap();
+                assert!(
+                    js_to_jsdata(&value)
+                        .unwrap_err()
+                        .to_string()
+                        .contains(expected)
+                );
+                assert!(js_to_json(&value).is_err());
+            }
+        });
+    }
+
+    #[test]
+    fn json_omits_non_data_properties_and_allows_shared_children() {
+        let runtime = rquickjs::Runtime::new().unwrap();
+        let context = rquickjs::Context::full(&runtime).unwrap();
+        context.with(|ctx| {
+            let value:JsValue=ctx.eval("(()=>{const x={v:1,f(){}};return [x,x,undefined,()=>{},NaN,{toJSON(){return 7}}]})()").unwrap();
+            assert_eq!(js_to_json(&value).unwrap().unwrap(),serde_json::json!([{"v":1},{"v":1},null,null,null,7]));
+            let cyclic:JsValue=ctx.eval("({toJSON(){return this;}})").unwrap();
+            assert!(js_to_json(&cyclic).unwrap_err().to_string().contains("cyclic"));
+        });
     }
 }

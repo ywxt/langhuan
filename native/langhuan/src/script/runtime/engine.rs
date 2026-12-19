@@ -903,6 +903,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn binds_reducers_once_across_rounds_and_operations() {
+        let body = r#"
+          const empty = () => ({ type: "complete", result: [] });
+          export default {
+            search: empty, chapters: empty, paragraphs: empty, calls: 0,
+            get bookInfo() {
+              if (this.loaded) throw Error("bookInfo resolved twice");
+              this.loaded = true;
+              return function(event) {
+                this.calls++;
+                if (event.state == null) {
+                  return { type: "compute", programs: ["export default input"],
+                           input: event.input.bookId, next_state: true };
+                }
+                return { type: "complete", result: {
+                  id: event.compute, title: String(this.calls), author: "Test"
+                }};
+              };
+            }
+          };
+        "#;
+        let feed = ScriptEngine::new()
+            .load_script(&source(6, body))
+            .await
+            .unwrap();
+        for (id, title) in [("a", "2"), ("b", "4")] {
+            let book = feed.book_info(id).await.unwrap();
+            assert_eq!(book.id, id);
+            assert_eq!(book.title, title);
+        }
+    }
+
+    #[tokio::test]
     async fn compute_runs_in_a_separate_json_only_realm() {
         let body = r#"
           const empty = () => ({ type: "complete", result: [] });

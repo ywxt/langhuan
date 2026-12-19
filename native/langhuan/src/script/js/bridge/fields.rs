@@ -6,12 +6,10 @@
 //! own context label — a host error for script results, a thrown exception
 //! for host API arguments — so the same reader works under any caller.
 
-use rquickjs::{
-    Ctx, Error as JsError, FromJs, Object, Result as JsResult, TypedArray, Value as JsValue,
-};
+use rquickjs::{Error as JsError, Object, Result as JsResult, TypedArray, Value as JsValue};
 use serde_json::Value;
 
-use super::convert::js_to_json;
+use super::convert::{copy_bytes, js_to_json};
 use crate::error::Error;
 
 /// The detail message of a conversion error, for boundaries that prefix a
@@ -72,110 +70,58 @@ impl<'js> Fields<'js> {
         self.invalid(format!("`{field}`: {error}"))
     }
 
-    pub fn required_string(&self, field: &str) -> JsResult<String> {
+    /// Missing and undefined are absent. An explicit null is data for JSON.
+    pub fn required<T: FromField<'js>>(&self, field: &str) -> JsResult<T> {
         let value = self.value(field)?;
         if value.is_undefined() {
             return Err(self.missing(field));
         }
-        value
-            .get::<String>()
-            .map_err(|_| self.error(field, "must be a string"))
+        T::read(value, self, field)
     }
 
-    pub fn optional_string(&self, field: &str) -> JsResult<Option<String>> {
+    pub fn optional<T: FromField<'js>>(&self, field: &str) -> JsResult<Option<T>> {
         let value = self.value(field)?;
-        if value.is_undefined() || value.is_null() {
+        if value.is_null() || value.is_undefined() {
             return Ok(None);
         }
-        value
-            .get::<String>()
-            .map(Some)
-            .map_err(|_| self.error(field, "must be a string"))
+        T::read(value, self, field).map(Some)
     }
+}
 
-    pub fn required_object(&self, field: &str) -> JsResult<Object<'js>> {
-        let value = self.value(field)?;
-        if value.is_undefined() {
-            return Err(self.missing(field));
-        }
+/// Field-level policy is stricter than generic QuickJS conversion. In
+/// particular a Vec<u8> accepts only an attached Uint8Array, never a JS Array.
+pub trait FromField<'js>: Sized {
+    fn read(value: JsValue<'js>, fields: &Fields<'js>, field: &str) -> JsResult<Self>;
+}
+
+impl<'js> FromField<'js> for String {
+    fn read(value: JsValue<'js>, fields: &Fields<'js>, field: &str) -> JsResult<Self> {
+        value
+            .get()
+            .map_err(|_| fields.error(field, "must be a string"))
+    }
+}
+
+impl<'js> FromField<'js> for Object<'js> {
+    fn read(value: JsValue<'js>, fields: &Fields<'js>, field: &str) -> JsResult<Self> {
         value
             .into_object()
-            .ok_or_else(|| self.error(field, "must be an object"))
+            .ok_or_else(|| fields.error(field, "must be an object"))
     }
+}
 
-    pub fn string_array(&self, field: &str) -> JsResult<Vec<String>> {
-        let value = self.value(field)?;
-        if value.is_undefined() {
-            return Err(self.missing(field));
-        }
-        if !value.is_array() {
-            return Err(self.error(field, "must be an array of strings"));
-        }
-        let array = value
-            .into_array()
-            .ok_or_else(|| self.error(field, "must be an array of strings"))?;
-        let mut items = Vec::with_capacity(array.len());
-        for entry in array.iter::<JsValue>() {
-            let entry = entry
-                .map_err(|error| self.invalid(format!("reading `{field}` failed: {error}")))?;
-            let text = entry
-                .get::<String>()
-                .map_err(|_| self.error(field, "must contain only strings"))?;
-            items.push(text);
-        }
-        Ok(items)
+impl<'js> FromField<'js> for Vec<u8> {
+    fn read(value: JsValue<'js>, fields: &Fields<'js>, field: &str) -> JsResult<Self> {
+        let typed = TypedArray::<u8>::from_value(value)
+            .map_err(|_| fields.error(field, "must be a Uint8Array"))?;
+        copy_bytes(&typed, super::MAX_BRIDGE_BYTES).map_err(|msg| fields.error(field, msg))
     }
+}
 
-    /// A field that must be a `Uint8Array`.
-    pub fn required_bytes(&self, ctx: &Ctx<'js>, field: &str) -> JsResult<Vec<u8>> {
-        let value = self.value(field)?;
-        if value.is_undefined() {
-            return Err(self.missing(field));
-        }
-        self.byte_field(ctx, field, value)
-    }
-
-    /// An optional field that must be a `Uint8Array` when present.
-    pub fn optional_bytes(&self, ctx: &Ctx<'js>, field: &str) -> JsResult<Option<Vec<u8>>> {
-        let value = self.value(field)?;
-        if value.is_undefined() || value.is_null() {
-            return Ok(None);
-        }
-        Ok(Some(self.byte_field(ctx, field, value)?))
-    }
-
-    /// A field value that must be a `Uint8Array` with an attached buffer.
-    fn byte_field(&self, ctx: &Ctx<'js>, field: &str, value: JsValue<'js>) -> JsResult<Vec<u8>> {
-        let typed = TypedArray::<u8>::from_js(ctx, value)
-            .map_err(|_| self.error(field, "must be a Uint8Array"))?;
-        // SAFETY: no JavaScript runs while the slice is borrowed; the bytes
-        // are copied immediately.
-        match unsafe { typed.as_bytes() } {
-            Some(slice) => Ok(slice.to_vec()),
-            None => Err(self.error(field, "must not be a detached buffer")),
-        }
-    }
-
-    pub fn optional_json(&self, ctx: &Ctx<'js>, field: &str) -> JsResult<Option<Value>> {
-        let value = self.value(field)?;
-        if value.is_undefined() || value.is_null() {
-            return Ok(None);
-        }
-        self.json_value(ctx, field, &value).map(Some)
-    }
-
-    /// Required JSON payload. Explicit null is data, missing/undefined is not.
-    pub fn required_json(&self, ctx: &Ctx<'js>, field: &str) -> JsResult<Value> {
-        let value = self.value(field)?;
-        if value.is_undefined() {
-            return Err(self.missing(field));
-        }
-        self.json_value(ctx, field, &value)
-    }
-
-    fn json_value(&self, ctx: &Ctx<'js>, field: &str, value: &JsValue<'js>) -> JsResult<Value> {
-        js_to_json(ctx, value)
-            .map_err(|error| self.conversion_error(field, error))?
-            .ok_or_else(|| self.error(field, "must be JSON-compatible"))
+impl<'js> FromField<'js> for Value {
+    fn read(value: JsValue<'js>, fields: &Fields<'js>, field: &str) -> JsResult<Self> {
+        js_to_json(&value)
+            .map_err(|error| fields.conversion_error(field, error))?
+            .ok_or_else(|| fields.error(field, "must be JSON-compatible"))
     }
 }

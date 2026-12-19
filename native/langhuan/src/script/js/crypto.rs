@@ -224,16 +224,16 @@ struct AesRequest {
 }
 
 impl<'js> FromJs<'js> for AesRequest {
-    fn from_js(ctx: &Ctx<'js>, value: JsValue<'js>) -> JsResult<Self> {
+    fn from_js(_ctx: &Ctx<'js>, value: JsValue<'js>) -> JsResult<Self> {
         let fields = Fields::new(value, "AesRequest")?;
         Ok(Self {
-            op: fields.required_string("op")?,
-            mode: fields.required_string("mode")?,
-            key: fields.required_bytes(ctx, "key")?,
-            iv: fields.optional_bytes(ctx, "iv")?,
-            data: fields.required_bytes(ctx, "data")?,
-            padding: fields.optional_string("padding")?,
-            aad: fields.optional_bytes(ctx, "aad")?,
+            op: fields.required("op")?,
+            mode: fields.required("mode")?,
+            key: fields.required("key")?,
+            iv: fields.optional("iv")?,
+            data: fields.required("data")?,
+            padding: fields.optional("padding")?,
+            aad: fields.optional("aad")?,
         })
     }
 }

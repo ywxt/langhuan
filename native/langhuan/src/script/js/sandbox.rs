@@ -2,13 +2,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rquickjs::{
-    CaughtError, Context, Ctx, Exception, IntoJs, Module, Object, Persistent, Promise, Runtime,
+    CaughtError, Context, Ctx, Exception, Module, Object, Persistent, Promise, Runtime,
     Value as JsValue,
 };
 
-use super::bridge::{JsData, MAX_BRIDGE_BYTES, js_to_jsdata};
-#[cfg(test)]
-use super::bridge::{call_handler, js_to_json};
+use super::bridge::{FromReturn, JsData, MAX_BRIDGE_BYTES};
 use super::crypto;
 use super::encoding;
 use super::html;
@@ -16,146 +14,133 @@ use super::protobuf;
 use super::storage;
 use crate::error::{Error, Result};
 use crate::feed::storage::SharedStorageHandler;
+use rquickjs::function::{Flat, IntoArgs, This};
 
 const QUICKJS_HEAP_LIMIT: usize = 32 * 1024 * 1024;
 const QUICKJS_STACK_LIMIT: usize = 1024 * 1024;
-const MAX_COMPUTE_PROGRAMS: usize = 8;
-const MAX_COMPUTE_SOURCE_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const MAX_COMPUTE_PROGRAMS: usize = 8;
+pub(super) const MAX_COMPUTE_SOURCE_BYTES: usize = 4 * 1024 * 1024;
 const BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(test)]
 const MAX_RESULT_BYTES: usize = 16 * 1024 * 1024;
 
-/// A QuickJS object together with the sandbox that owns its context.
+/// Handles share a single lock and never carry live QuickJS values across threads.
+#[derive(Clone)]
 pub(super) struct JsObject {
-    state: Mutex<JsObjectState>,
+    realm: Arc<Mutex<Registry>>,
+    index: usize,
+    name: &'static str,
 }
 
-struct JsObjectState {
-    inner: Persistent<Object<'static>>,
-    // Keep the sandbox after the persistent value so the value is dropped first.
+pub(super) struct JsFunction<R> {
+    owner: JsObject,
+    index: usize,
+    result: std::marker::PhantomData<fn() -> R>,
+}
+
+/// Populated only while binding a module's exports. Drop the persistent
+/// references before the sandbox that owns them.
+struct Registry {
+    objects: Vec<Persistent<Object<'static>>>,
+    functions: Vec<Persistent<rquickjs::Function<'static>>>,
     sandbox: Sandbox,
 }
 
-// `rquickjs` makes Runtime and Context movable with its `parallel` feature, but
-// does not propagate Send to Persistent values. JsObjectState is deliberately
-// private and can only be reached through JsObject's mutex, so its persistent
-// value and cloned sandbox always move and execute as one exclusive unit.
-unsafe impl Send for JsObjectState {}
+// SAFETY: rquickjs parallel allows moving the context. Its persistents stay
+// with it and are accessed exclusively under the shared registry mutex.
+unsafe impl Send for Registry {}
 
 impl JsObject {
-    pub(super) fn comment_handlers(&self) -> Result<(bool, bool)> {
-        let mut state = self.lock_state()?;
-        let JsObjectState { inner, sandbox } = &mut *state;
-        sandbox.with_object(inner, |_, object| {
-            let value: JsValue = object.get("comments")?;
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Registry>> {
+        self.realm
+            .lock()
+            .map_err(|_| Error::javascript("QuickJS registry lock poisoned"))
+    }
+
+    fn member<T>(
+        &self,
+        name: &str,
+        bind: impl for<'js> FnOnce(&Ctx<'js>, JsValue<'js>, &mut Registry) -> Result<T>,
+    ) -> Result<Option<T>> {
+        let mut registry = self.lock()?;
+        let sandbox = registry.sandbox.clone();
+        sandbox.enter(|ctx| {
+            let owner = registry.objects[self.index].clone().restore(ctx)?;
+            let value: JsValue = owner.get(name)?;
             if value.is_null() || value.is_undefined() {
-                return Ok((false, false));
+                return Ok(Ok(None));
             }
-            let comments = value.into_object().ok_or_else(|| {
-                rquickjs::Error::new_from_js_message(
-                    "value",
-                    "comments",
-                    "comments must be an object or null",
-                )
+            Ok(bind(ctx, value, &mut registry).map(Some))
+        })?
+    }
+
+    pub(super) fn optional_object(&self, name: &'static str) -> Result<Option<Self>> {
+        self.member(name, |ctx, value, registry| {
+            let object = value
+                .into_object()
+                .ok_or_else(|| Error::invalid_feed(format!("{name} must be an object or null")))?;
+            let index = registry.objects.len();
+            registry.objects.push(Persistent::save(ctx, object));
+            Ok(Self {
+                realm: self.realm.clone(),
+                index,
+                name,
+            })
+        })
+    }
+
+    pub(super) fn optional_function<R>(&self, name: &str) -> Result<Option<JsFunction<R>>> {
+        self.member(name, |ctx, value, registry| {
+            let function = value.into_function().ok_or_else(|| {
+                Error::invalid_feed(format!("{}.{name} must be a function or null", self.name))
             })?;
-            let mut present = [false; 2];
-            for (index, name) in ["chapter", "paragraph"].iter().enumerate() {
-                let value: JsValue = comments.get(*name)?;
-                if value.is_null() || value.is_undefined() {
-                    continue;
-                }
-                if !value.is_function() {
-                    return Err(rquickjs::Error::new_from_js_message(
-                        "value",
-                        "comments",
-                        format!("comments.{name} must be a function or null"),
-                    ));
-                }
-                present[index] = true;
-            }
-            Ok((present[0], present[1]))
+            let index = registry.functions.len();
+            registry.functions.push(Persistent::save(ctx, function));
+            Ok(JsFunction {
+                owner: self.clone(),
+                index,
+                result: std::marker::PhantomData,
+            })
         })
     }
 
-    pub(super) fn has_function(&self, path: &[&str]) -> Result<bool> {
-        let mut state = self.lock_state()?;
-        let JsObjectState { inner, sandbox } = &mut *state;
-        sandbox.with_object(inner, |_, object| {
-            let Some((owner, name)) = resolve_owner(object, path)? else {
-                return Ok(false);
-            };
-            Ok(owner.get::<_, JsValue>(name)?.is_function())
+    pub(super) fn function<R>(&self, name: &str) -> Result<JsFunction<R>> {
+        self.optional_function(name)?.ok_or_else(|| {
+            Error::invalid_feed(format!("missing required function {}.{name}", self.name))
         })
     }
 
-    /// Whether every path resolves to a function.
-    pub(super) fn has_functions(&self, paths: &[&[&str]]) -> Result<bool> {
-        for path in paths {
-            if !self.has_function(path)? {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
-    /// Run one exclusive unit of work inside the realm: build arguments as
-    /// live values, call a method, and extract the result — all under the
-    /// realm mutex, with no JSON round trip.
-    ///
-    /// The callback returns the outer `rquickjs::Result` for engine failures
-    /// (including caught script exceptions) wrapping an inner `Result` for
-    /// host-side extraction errors, so both surfaces stay distinguishable.
+    #[cfg(test)]
     pub(super) fn with_realm<T>(
         &self,
-        callback: impl for<'js> FnOnce(
-            Ctx<'js>,
-            Object<'js>,
-        ) -> rquickjs::Result<crate::error::Result<T>>,
+        callback: impl for<'js> FnOnce(Ctx<'js>, Object<'js>) -> rquickjs::Result<Result<T>>,
     ) -> Result<T> {
-        let mut state = self.lock_state()?;
-        let JsObjectState { inner, sandbox } = &mut *state;
-        sandbox
-            .with_object(inner, |ctx, object| callback(ctx.clone(), object))
-            .map_err(sandbox_error)?
-    }
-
-    /// [`with_realm`](Self::with_realm) for callers whose work cannot fail
-    /// host-side, so no inner result needs unwrapping.
-    pub(super) fn with_realm_js<T>(
-        &self,
-        callback: impl for<'js> FnOnce(Ctx<'js>, Object<'js>) -> rquickjs::Result<T>,
-    ) -> Result<T> {
-        self.with_realm(|ctx, object| callback(ctx, object).map(Ok))
-    }
-
-    fn lock_state(&self) -> Result<std::sync::MutexGuard<'_, JsObjectState>> {
-        self.state
-            .lock()
-            .map_err(|_| Error::javascript("QuickJS object lock poisoned"))
+        let registry = self.lock()?;
+        registry.sandbox.enter(|ctx| {
+            callback(
+                ctx.clone(),
+                registry.objects[self.index].clone().restore(ctx)?,
+            )
+        })?
     }
 }
 
-pub(super) fn resolve_owner<'js>(
-    mut object: Object<'js>,
-    path: &[&str],
-) -> rquickjs::Result<Option<(Object<'js>, String)>> {
-    let Some((name, parents)) = path.split_last() else {
-        return Ok(None);
-    };
-    for parent in parents {
-        let value: JsValue = object.get(*parent)?;
-        let Some(next) = value.into_object() else {
-            return Ok(None);
-        };
-        object = next;
+impl<R: FromReturn> JsFunction<R> {
+    /// Restore the original receiver and decode the result under the same lock.
+    pub(super) fn call(&self, args: impl for<'js> IntoArgs<'js>) -> Result<R> {
+        let registry = self.owner.lock()?;
+        registry.sandbox.enter(|ctx| {
+            let owner = registry.objects[self.owner.index].clone().restore(ctx)?;
+            let function = registry.functions[self.index].clone().restore(ctx)?;
+            let value = function.call((This(owner), Flat(args)))?;
+            Ok(R::decode(&value))
+        })?
     }
-    Ok(Some((object, (*name).to_owned())))
 }
 
 /// A persistent native QuickJS runtime with no host I/O capabilities.
 ///
-/// The only Rust callback exposed to scripts is the bounded, read-only HTML
-/// parser. No filesystem, sockets, process, environment, module loader, or
+/// No filesystem, sockets, process, environment, module loader, or
 /// browser networking APIs are installed. Feed HTTP remains represented as
 /// data and is executed by Rust after policy validation.
 #[derive(Clone)]
@@ -193,18 +178,19 @@ impl Sandbox {
         // it to load source. The feed profile removes every JavaScript-visible
         // dynamic compiler below, before any untrusted feed source runs.
         let context = Context::full(&runtime).map_err(sandbox_error)?;
-        // Pure host modules (text, bytes, crypto, compression, protobuf) are
-        // declared in both profiles: they leak no capabilities, and compute
-        // programs may import them just like feed reducers do. The HTML
-        // parser is feed-only, so the declared-module list stays the
-        // capability list.
-        context.with(|ctx| bootstrap_step(&ctx, encoding::declare))?;
-        context.with(|ctx| bootstrap_step(&ctx, crypto::declare))?;
-        context.with(|ctx| bootstrap_step(&ctx, protobuf::declare))?;
-        if matches!(profile, SandboxProfile::Feed) {
-            context.with(|ctx| bootstrap_step(&ctx, html::declare))?;
-            context.with(|ctx| bootstrap_step(&ctx, disable_dynamic_compilation))?;
-        }
+        context.with(|ctx| {
+            catch_js(&ctx, |ctx| {
+                encoding::declare(ctx)?;
+                crypto::declare(ctx)?;
+                protobuf::declare(ctx)?;
+                if matches!(profile, SandboxProfile::Feed) {
+                    html::declare(ctx)?;
+                    super::wasm::declare(ctx)?;
+                    disable_dynamic_compilation(ctx)?;
+                }
+                Ok(())
+            })
+        })?;
         Ok(Self {
             context,
             _runtime: runtime,
@@ -223,22 +209,20 @@ impl Sandbox {
         handler: SharedStorageHandler,
         feed_id: &str,
     ) -> Result<()> {
-        self.context.with(|ctx| {
-            bootstrap_step(&ctx, |ctx| {
-                storage::declare(ctx)?;
-                let backend = storage::backend(ctx, handler, feed_id)?;
-                ctx.globals().set(storage::WIRING_GLOBAL, backend)?;
-                Ok(())
-            })
-        })
+        self.enter(|ctx| storage::install(ctx, handler, feed_id))
     }
 
-    /// Remove the storage wiring global if the feed source never imported
-    /// `langhuan:storage`; after bootstrap the backend is reachable only
-    /// through the module.
-    pub(super) fn clear_storage_wiring(&mut self) -> Result<()> {
-        self.context
-            .with(|ctx| bootstrap_step(&ctx, |ctx| ctx.globals().remove(storage::WIRING_GLOBAL)))
+    /// A single boundary for deadlines, per-turn native budgets and exceptions.
+    fn enter<T>(&self, run: impl for<'js> FnOnce(&Ctx<'js>) -> rquickjs::Result<T>) -> Result<T> {
+        self.context.with(|ctx| {
+            *self
+                .deadline
+                .lock()
+                .map_err(|_| Error::javascript("QuickJS deadline lock poisoned"))? =
+                Instant::now() + self.timeout;
+            super::wasm::reset_budget(&ctx);
+            catch_js(&ctx, run)
+        })
     }
 
     /// Execute website-provided programs in a fresh, capability-free realm.
@@ -267,164 +251,63 @@ impl Sandbox {
         }
 
         let sandbox = Self::new_compute(timeout)?;
-        sandbox.reset_deadline()?;
-        let output: crate::error::Result<JsData> = sandbox.context.with(|ctx| {
-            let outcome: rquickjs::Result<crate::error::Result<JsData>> = (|| {
-                let input_value = input.into_js(&ctx)?;
-                ctx.globals().set("input", input_value)?;
-                // Programs are ES modules, so they can import the realm's
-                // declared host modules; the last program's `export default`
-                // value is the step's result.
-                let mut result = JsValue::new_undefined(ctx.clone());
-                for (index, program) in programs.iter().enumerate() {
-                    let module = Module::declare(
-                        ctx.clone(),
-                        format!("<compute-{index}>"),
-                        program.as_bytes(),
-                    )?;
-                    let (module, promise) = module.eval()?;
-                    ensure_module_finished(&ctx, &promise)?;
-                    let namespace = module.namespace()?;
-                    result = namespace.get::<_, JsValue>("default")?;
-                }
-                Ok(js_to_jsdata(&result))
-            })();
-            match CaughtError::catch(&ctx, outcome) {
-                Ok(result) => result,
-                Err(error) => Err(sandbox_error(error.to_string())),
+        let data = sandbox.enter(|ctx| {
+            ctx.globals().set("input", input)?;
+            let mut result = JsValue::new_undefined(ctx.clone());
+            for (index, program) in programs.iter().enumerate() {
+                result = module_default(ctx, &format!("<compute-{index}>"), program)?;
             }
-        });
-        let data = output?;
+            Ok(JsData::decode(&result))
+        })??;
         if matches!(data, JsData::Undefined) {
             return Err(Error::javascript("compute returned undefined"));
-        }
-        if data.measure() > MAX_BRIDGE_BYTES {
-            return Err(Error::javascript("compute result exceeds the size limit"));
         }
         Ok(data)
     }
 
-    pub(super) fn eval_script(&mut self, code: &str) -> Result<()> {
-        self.reset_deadline()?;
-        self.context
-            .with(|ctx| {
-                CaughtError::catch(&ctx, ctx.eval::<(), _>(code)).map_err(|error| error.to_string())
-            })
-            .map_err(sandbox_error)
+    pub(super) fn eval_script(&self, code: &str) -> Result<()> {
+        self.enter(|ctx| ctx.eval(code))
     }
 
-    /// Evaluate an object expression as a script; used by tests that build
-    /// handler tables directly.
     #[cfg(test)]
     pub(super) fn eval_object(&mut self, code: &str) -> Result<JsObject> {
-        self.reset_deadline()?;
-        let sandbox = self.clone();
-        self.context
-            .with(move |ctx| {
-                CaughtError::catch(&ctx, ctx.eval::<Object, _>(code))
-                    .map(|object| JsObject {
-                        state: Mutex::new(JsObjectState {
-                            inner: Persistent::save(&ctx, object),
-                            sandbox,
-                        }),
-                    })
-                    .map_err(|error| error.to_string())
-            })
-            .map_err(sandbox_error)
+        self.enter(|ctx| Ok(self.retain(ctx, ctx.eval(code)?)))
     }
 
-    /// Evaluate a feed source as an ES module and keep its `export default`
-    /// object — the handler table — as the feed object.
     pub(super) fn eval_module_default(&mut self, source: &str) -> Result<JsObject> {
-        self.reset_deadline()?;
-        let sandbox = self.clone();
-        self.context.with(move |ctx| {
-            let outcome: rquickjs::Result<Result<JsObject>> = (|| {
-                let module = Module::declare(ctx.clone(), "feed", source)?;
-                let (module, promise) = module.eval()?;
-                ensure_module_finished(&ctx, &promise)?;
-                let namespace = module.namespace()?;
-                let handler = namespace.get::<_, JsValue>("default")?;
-                let Some(handler) = handler.into_object() else {
-                    return Ok(Err(Error::invalid_feed(
-                        "JavaScript feed must export default its handler object",
-                    )));
-                };
-                Ok(Ok(JsObject {
-                    state: Mutex::new(JsObjectState {
-                        inner: Persistent::save(&ctx, handler),
-                        sandbox: sandbox.clone(),
-                    }),
-                }))
-            })();
-            match CaughtError::catch(&ctx, outcome) {
-                Ok(result) => result,
-                Err(error) => Err(sandbox_error(error.to_string())),
-            }
+        self.enter(|ctx| {
+            let handler = module_default(ctx, "feed", source)?;
+            Ok(handler.into_object().map(|obj| self.retain(ctx, obj)))
+        })?
+        .ok_or_else(|| {
+            Error::invalid_feed("JavaScript feed must export default its handler object")
         })
     }
 
-    fn with_object<T>(
-        &mut self,
-        object: &Persistent<Object<'static>>,
-        callback: impl for<'js> FnOnce(Ctx<'js>, Object<'js>) -> rquickjs::Result<T>,
-    ) -> Result<T> {
-        self.reset_deadline()?;
-        self.context
-            .with(|ctx| {
-                let object = object
-                    .clone()
-                    .restore(&ctx)
-                    .map_err(|error| error.to_string())?;
-                CaughtError::catch(&ctx, callback(ctx.clone(), object))
-                    .map_err(|error| error.to_string())
-            })
-            .map_err(sandbox_error)
+    fn retain<'js>(&self, ctx: &Ctx<'js>, object: Object<'js>) -> JsObject {
+        JsObject {
+            realm: Arc::new(Mutex::new(Registry {
+                objects: vec![Persistent::save(ctx, object)],
+                functions: Vec::new(),
+                sandbox: self.clone(),
+            })),
+            index: 0,
+            name: "default",
+        }
     }
 
     #[cfg(test)]
     pub(super) fn eval_json(&mut self, code: &str) -> Result<String> {
-        self.reset_deadline()?;
-        let output = self
-            .context
-            .with(|ctx| {
-                CaughtError::catch(&ctx, ctx.eval::<String, _>(code))
-                    .map_err(|error| error.to_string())
-            })
-            .map_err(sandbox_error)?;
+        let output = self.enter(|ctx| ctx.eval::<String, _>(code))?;
         self.check_result_size(&output)?;
         Ok(output)
     }
 
-    /// Evaluate a module and return its `export default` string, exercising
-    /// the same import path feed sources and compute programs take.
     #[cfg(test)]
     pub(super) fn eval_module_json(&mut self, code: &str) -> Result<String> {
-        self.reset_deadline()?;
-        let output = self.context.with(|ctx| {
-            let outcome: rquickjs::Result<Result<String>> = (|| {
-                let module = Module::declare(ctx.clone(), "<test>", code)?;
-                let (module, promise) = module.eval()?;
-                ensure_module_finished(&ctx, &promise)?;
-                let namespace = module.namespace()?;
-                Ok(Ok(namespace.get::<_, String>("default")?))
-            })();
-            match CaughtError::catch(&ctx, outcome) {
-                Ok(result) => result,
-                Err(error) => Err(sandbox_error(error.to_string())),
-            }
-        })?;
+        let output = self.enter(|ctx| module_default(ctx, "<test>", code)?.get::<String>())?;
         self.check_result_size(&output)?;
         Ok(output)
-    }
-
-    fn reset_deadline(&self) -> Result<()> {
-        *self
-            .deadline
-            .lock()
-            .map_err(|_| Error::javascript("native QuickJS deadline lock poisoned"))? =
-            Instant::now() + self.timeout;
-        Ok(())
     }
 
     #[cfg(test)]
@@ -438,47 +321,15 @@ impl Sandbox {
     }
 }
 
-/// Test-only JSON round-trip helper exercising the same bridge the runtime
-/// uses, so JSON-shaped calls stay covered while production code goes through
-/// `with_realm` directly.
-#[cfg(test)]
-impl JsObject {
-    fn call_json(
-        &self,
-        path: &[&str],
-        arguments: &[serde_json::Value],
-    ) -> Result<serde_json::Value> {
-        self.with_realm(|ctx, object| {
-            let mut values = Vec::with_capacity(arguments.len());
-            for argument in arguments {
-                values.push(JsData::from_json(argument).into_js(&ctx)?);
-            }
-            let result = call_handler(&ctx, &object, path, &values)?;
-            let json = js_to_json(&ctx, &result)
-                .map_err(|error| {
-                    rquickjs::Error::new_from_js_message("value", "JSON", error.to_string())
-                })?
-                .ok_or_else(|| {
-                    rquickjs::Error::new_from_js_message(
-                        "value",
-                        "JSON",
-                        "method returned undefined",
-                    )
-                })?;
-            Ok(Ok(json))
-        })
-    }
-}
-
 #[derive(Clone, Copy)]
 enum SandboxProfile {
     Feed,
     Compute,
 }
 
-/// Run one bootstrap step inside the realm, reporting caught exceptions as
+/// Run inside the realm, reporting caught exceptions as
 /// sandbox errors.
-fn bootstrap_step<'js, T>(
+fn catch_js<'js, T>(
     ctx: &Ctx<'js>,
     step: impl FnOnce(&Ctx<'js>) -> rquickjs::Result<T>,
 ) -> Result<T> {
@@ -528,6 +379,13 @@ fn sandbox_error(error: impl std::fmt::Display) -> Error {
 /// the module used top-level await; a rejected one means its body threw —
 /// `Promise::result` re-throws the rejection into the context, so returning
 /// [`rquickjs::Error::Exception`] here surfaces the original error message.
+fn module_default<'js>(ctx: &Ctx<'js>, name: &str, code: &str) -> rquickjs::Result<JsValue<'js>> {
+    let module = Module::declare(ctx.clone(), name, code)?;
+    let (module, promise) = module.eval()?;
+    ensure_module_finished(ctx, &promise)?;
+    module.namespace()?.get("default")
+}
+
 fn ensure_module_finished<'js>(ctx: &Ctx<'js>, promise: &Promise<'js>) -> rquickjs::Result<()> {
     match promise.result::<JsValue>() {
         None => Err(Exception::throw_message(
@@ -544,19 +402,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn evaluates_and_keeps_a_javascript_object() {
+    fn bound_method_keeps_its_receiver_and_resolves_getters_once() {
         let mut sandbox = Sandbox::new(Duration::from_secs(5)).unwrap();
-        let object = sandbox
-            .eval_object("({ value: 40, next() { this.value += 1; return this.value; } })")
+        let root = sandbox
+            .eval_object(
+                r#"({
+            get nested() {
+                if (this.loaded) throw Error("reloaded object");
+                this.loaded = true;
+                return { value: 40, get next() {
+                    if (this.loaded) throw Error("reloaded method");
+                    this.loaded = true;
+                    return function(n) { return this.value += n; };
+                }};
+            }
+        })"#,
+            )
             .unwrap();
-        assert_eq!(
-            object.call_json(&["next"], &[]).unwrap(),
-            serde_json::json!(41)
-        );
-        assert_eq!(
-            object.call_json(&["next"], &[]).unwrap(),
-            serde_json::json!(42)
-        );
+        let nested = root.optional_object("nested").unwrap().unwrap();
+        let next = nested.function::<JsData>("next").unwrap();
+        drop((nested, root, sandbox));
+        assert_eq!(next.call((1,)).unwrap().into_json(), serde_json::json!(41));
+        std::thread::spawn(move || {
+            assert_eq!(next.call((2,)).unwrap().into_json(), serde_json::json!(43));
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]

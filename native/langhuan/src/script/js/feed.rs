@@ -3,7 +3,6 @@ use std::sync::RwLock;
 use std::time::Duration;
 
 use async_stream::stream;
-use rquickjs::IntoJs;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::Mutex as AsyncMutex;
@@ -11,11 +10,10 @@ use tokio::time::sleep;
 use tokio_stream::StreamExt as _;
 
 use super::bridge::{
-    JsData, OpaqueJsValue, OperationSpec, Round, Step, StepOutcome, build_event, call_handler,
-    read_auth_entry, read_auth_result, read_patched_request, read_step, restore_compute,
+    Event, JsData, OpaqueJsValue, OperationSpec, ParsedAuth, Round, Step, StepOutcome,
 };
 use super::prelude::PRELUDE;
-use super::sandbox::{JsObject, Sandbox};
+use super::sandbox::{JsFunction, JsObject, Sandbox};
 
 use crate::error::{Error, ExpectedErrorCode, Result};
 use crate::feed::{
@@ -63,30 +61,98 @@ const BACKOFF_MULTIPLIER: u64 = 3;
 const MAX_CACHED_RESPONSES: usize = 8;
 const MAX_CACHED_RESPONSE_BYTES: usize = 1024 * 1024;
 
-type JsMethodPath = &'static [&'static str];
+struct Handlers {
+    search: JsFunction<Step>,
+    book_info: JsFunction<Step>,
+    chapters: JsFunction<Step>,
+    paragraphs: JsFunction<Step>,
+    chapter_comments: Option<JsFunction<Step>>,
+    paragraph_comments: Option<JsFunction<Step>>,
+    login: Option<LoginHandlers>,
+}
 
-const SEARCH_HANDLER: JsMethodPath = &["search"];
-const BOOK_INFO_HANDLER: JsMethodPath = &["bookInfo"];
-const CHAPTERS_HANDLER: JsMethodPath = &["chapters"];
-const PARAGRAPHS_HANDLER: JsMethodPath = &["paragraphs"];
-const CHAPTER_COMMENTS_HANDLER: JsMethodPath = &["comments", "chapter"];
-const PARAGRAPH_COMMENTS_HANDLER: JsMethodPath = &["comments", "paragraph"];
-const LOGIN_ENTRY_HANDLER: JsMethodPath = &["login", "entry"];
-const LOGIN_PARSE_HANDLER: JsMethodPath = &["login", "parse"];
-const LOGIN_PATCH_REQUEST_HANDLER: JsMethodPath = &["login", "patchRequest"];
-const LOGIN_STATUS_HANDLER: JsMethodPath = &["login", "status"];
+struct LoginHandlers {
+    entry: JsFunction<AuthEntry>,
+    parse: JsFunction<ParsedAuth>,
+    patch_request: JsFunction<HttpRequest>,
+    status: Option<JsFunction<Step>>,
+}
 
-const REQUIRED_HANDLERS: &[JsMethodPath] = &[
-    SEARCH_HANDLER,
-    BOOK_INFO_HANDLER,
-    CHAPTERS_HANDLER,
-    PARAGRAPHS_HANDLER,
-];
-const REQUIRED_LOGIN_HANDLERS: &[JsMethodPath] = &[
-    LOGIN_ENTRY_HANDLER,
-    LOGIN_PARSE_HANDLER,
-    LOGIN_PATCH_REQUEST_HANDLER,
-];
+impl LoginHandlers {
+    fn load(root: &JsObject) -> Result<Option<Self>> {
+        let Some(login) = root.optional_object("login")? else {
+            return Ok(None);
+        };
+        match (
+            login.optional_function("entry")?,
+            login.optional_function("parse")?,
+            login.optional_function("patchRequest")?,
+            login.optional_function("status")?,
+        ) {
+            (None, None, None, None) => Ok(None),
+            (Some(entry), Some(parse), Some(patch_request), status) => Ok(Some(Self {
+                entry,
+                parse,
+                patch_request,
+                status,
+            })),
+            _ => Err(Error::invalid_feed(
+                "JavaScript feed login support must define all of: login.entry, login.parse, login.patchRequest",
+            )),
+        }
+    }
+}
+
+impl Handlers {
+    fn load(root: &JsObject) -> Result<Self> {
+        let search = root.function("search")?;
+        let book_info = root.function("bookInfo")?;
+        let chapters = root.function("chapters")?;
+        let paragraphs = root.function("paragraphs")?;
+        let (chapter_comments, paragraph_comments) = match root.optional_object("comments")? {
+            Some(comments) => (
+                comments.optional_function("chapter")?,
+                comments.optional_function("paragraph")?,
+            ),
+            None => (None, None),
+        };
+        Ok(Self {
+            search,
+            book_info,
+            chapters,
+            paragraphs,
+            chapter_comments,
+            paragraph_comments,
+            login: LoginHandlers::load(root)?,
+        })
+    }
+
+    fn login(&self) -> Result<&LoginHandlers> {
+        self.login
+            .as_ref()
+            .ok_or_else(|| Error::invalid_feed("feed does not support login"))
+    }
+
+    fn reducer(&self, kind: OperationKind) -> Result<&JsFunction<Step>> {
+        match kind {
+            OperationKind::Search => Some(&self.search),
+            OperationKind::BookInfo => Some(&self.book_info),
+            OperationKind::Chapters => Some(&self.chapters),
+            OperationKind::Paragraphs => Some(&self.paragraphs),
+            OperationKind::ChapterComments => self.chapter_comments.as_ref(),
+            OperationKind::ParagraphComments => self.paragraph_comments.as_ref(),
+            OperationKind::AuthStatus => {
+                self.login.as_ref().and_then(|login| login.status.as_ref())
+            }
+        }
+        .ok_or_else(|| {
+            Error::invalid_feed(format!(
+                "feed does not define the {} operation",
+                kind.kind()
+            ))
+        })
+    }
+}
 
 #[derive(Clone)]
 pub struct JsSupportAuth;
@@ -141,18 +207,6 @@ impl OperationKind {
         }
     }
 
-    fn handler(self) -> JsMethodPath {
-        match self {
-            Self::ChapterComments => CHAPTER_COMMENTS_HANDLER,
-            Self::ParagraphComments => PARAGRAPH_COMMENTS_HANDLER,
-            Self::Search => SEARCH_HANDLER,
-            Self::BookInfo => BOOK_INFO_HANDLER,
-            Self::Chapters => CHAPTERS_HANDLER,
-            Self::Paragraphs => PARAGRAPHS_HANDLER,
-            Self::AuthStatus => LOGIN_STATUS_HANDLER,
-        }
-    }
-
     fn kind(self) -> &'static str {
         match self {
             Self::ChapterComments => "comments.chapter",
@@ -189,9 +243,6 @@ impl JsOperation<'_> {
         }
     }
 
-    fn handler(&self) -> JsMethodPath {
-        self.operation_kind().handler()
-    }
     fn kind(&self) -> &'static str {
         self.operation_kind().kind()
     }
@@ -229,13 +280,10 @@ impl JsOperation<'_> {
 pub struct JsFeed {
     meta: FeedMeta,
     client: FeedClient,
-    has_login: bool,
-    has_auth_status: bool,
-    comment_support: (bool, bool),
+    handlers: Handlers,
     auth_info: RwLock<Option<AuthInfo>>,
     response_cache: AsyncMutex<HashMap<String, HttpResponse>>,
     webview_handler: RwLock<Option<SharedWebviewHandler>>,
-    feed_object: JsObject,
 }
 
 impl std::fmt::Debug for JsFeed {
@@ -271,11 +319,6 @@ impl JsFeed {
             ));
         }
         let operation_kind = OperationKind::parse(operation)?;
-        if matches!(operation_kind, OperationKind::AuthStatus) && !self.has_auth_status {
-            return Err(Error::invalid_feed(
-                "feed does not define the login.status operation",
-            ));
-        }
         let input = JsData::from_json(&input);
         let cursor = JsData::from_json(&cursor);
         let operation = JsOperation::Invoke {
@@ -299,7 +342,10 @@ impl JsFeed {
     }
 
     pub fn comment_support(&self) -> (bool, bool) {
-        self.comment_support
+        (
+            self.handlers.chapter_comments.is_some(),
+            self.handlers.paragraph_comments.is_some(),
+        )
     }
 
     /// Validate a comment target against the script's declared support and
@@ -312,9 +358,9 @@ impl JsFeed {
     ) -> Result<OperationKind> {
         let paragraph = query.paragraph_id.is_some();
         let supported = if paragraph {
-            self.comment_support.1
+            self.handlers.paragraph_comments.is_some()
         } else {
-            self.comment_support.0
+            self.handlers.chapter_comments.is_some()
         };
         if !supported {
             return Err(Error::invalid_feed("comments are not supported"));
@@ -426,61 +472,15 @@ impl JsFeed {
                 }
             });"#,
         )?;
-        let feed_object = sandbox.eval_module_default(&source)?;
-        sandbox.clear_storage_wiring()?;
-        Self::require_handlers(&feed_object)?;
-        let (has_login, has_auth_status) = Self::login_capabilities(&feed_object)?;
-
-        let comment_support = feed_object.comment_handlers()?;
+        let root = sandbox.eval_module_default(&source)?;
         Ok(Self {
-            comment_support,
+            handlers: Handlers::load(&root)?,
             meta,
             client,
-            has_login,
-            has_auth_status,
             auth_info: RwLock::new(None),
             response_cache: AsyncMutex::new(HashMap::new()),
             webview_handler: RwLock::new(None),
-            feed_object,
         })
-    }
-
-    /// Every feed must define the four content handlers.
-    fn require_handlers(feed_object: &JsObject) -> Result<()> {
-        if !feed_object.has_functions(REQUIRED_HANDLERS)? {
-            let names = REQUIRED_HANDLERS
-                .iter()
-                .filter_map(|path| path.last())
-                .copied()
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Err(Error::invalid_feed(format!(
-                "JavaScript feed must export default an object with {names} functions"
-            )));
-        }
-        Ok(())
-    }
-
-    /// Login support is all-or-nothing: `entry`, `parse`, and `patchRequest`
-    /// must all exist if any login-related handler does.
-    fn login_capabilities(feed_object: &JsObject) -> Result<(bool, bool)> {
-        let has_auth_status = feed_object.has_function(LOGIN_STATUS_HANDLER)?;
-        let presence = REQUIRED_LOGIN_HANDLERS
-            .iter()
-            .map(|path| feed_object.has_function(path))
-            .collect::<Result<Vec<_>>>()?;
-        let has_login = presence.iter().all(|present| *present);
-        if (presence.iter().any(|present| *present) || has_auth_status) && !has_login {
-            let names = REQUIRED_LOGIN_HANDLERS
-                .iter()
-                .map(|path| path.join("."))
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Err(Error::invalid_feed(format!(
-                "JavaScript feed login support must define all of: {names}"
-            )));
-        }
-        Ok((has_login, has_auth_status))
     }
 
     fn validate_user_agent(user_agent: &str) -> Result<()> {
@@ -524,46 +524,23 @@ impl JsFeed {
             .map(|handler| handler.clone())
     }
 
-    /// Invoke the operation's reducer once with a live event object.
-    fn invoke(&self, operation: &JsOperation<'_>, round: Round<'_>) -> Result<Step> {
-        let input = operation.input();
-        let spec = OperationSpec {
-            kind: operation.kind(),
-            input: &input,
-        };
-        let handler = operation.handler();
-        self.feed_object.with_realm(move |ctx, feed_object| {
-            let event = build_event(&ctx, &spec, &round)?;
-            let result = call_handler(&ctx, &feed_object, handler, &[event])?;
-            Ok(read_step(&ctx, &result))
-        })
-    }
-
     /// Run `login.patchRequest` over a request when the feed is logged in.
     fn apply_auth_patch(
         &self,
         operation: &JsOperation<'_>,
         request: HttpRequest,
     ) -> Result<HttpRequest> {
-        if !self.has_login {
+        let Some(login) = &self.handlers.login else {
             return Ok(request);
-        }
+        };
         let Some(auth) = self.auth_info()? else {
             return Ok(request);
         };
-        let operation_argument = operation.patch_argument();
-        self.feed_object.with_realm(move |ctx, feed_object| {
-            let operation_arg = operation_argument.into_js(&ctx)?;
-            let request_arg = (&request).into_js(&ctx)?;
-            let auth_arg = JsData::from_json(&auth).into_js(&ctx)?;
-            let result = call_handler(
-                &ctx,
-                &feed_object,
-                LOGIN_PATCH_REQUEST_HANDLER,
-                &[operation_arg, request_arg, auth_arg],
-            )?;
-            Ok(read_patched_request(&result))
-        })
+        login.patch_request.call((
+            operation.patch_argument(),
+            &request,
+            JsData::from_json(&auth),
+        ))
     }
 
     /// Execute one feed HTTP request, retrying transient failures.
@@ -638,6 +615,8 @@ impl JsFeed {
     /// The reducer loop: invoke the handler, execute the returned step, and
     /// repeat until the feed completes or fails.
     async fn drive_steps(&self, operation: &JsOperation<'_>, cursor: &JsData) -> Result<Complete> {
+        let handler = self.handlers.reducer(operation.operation_kind())?;
+        let input = operation.input();
         // `state` threads opaque JavaScript values between rounds; the
         // executed step's result is carried as `outcome` and consumed by the
         // next round.
@@ -660,7 +639,11 @@ impl JsFeed {
                 outcome: outcome.take(),
                 auth: auth.as_ref(),
             };
-            let step = self.invoke(operation, round)?;
+            let spec = OperationSpec {
+                kind: operation.kind(),
+                input: &input,
+            };
+            let step = handler.call((Event(spec, round),))?;
             let (kind, summary) = step_trace_description(&step);
             crate::step_trace::record(operation.kind(), round_index, kind, summary);
             match step {
@@ -696,8 +679,7 @@ impl JsFeed {
                     .map_err(|error| {
                         Error::javascript(format!("compute worker failed: {error}"))
                     })??;
-                    let restored = restore_compute(&self.feed_object, &result)?;
-                    outcome = Some(StepOutcome::Compute(restored));
+                    outcome = Some(StepOutcome::Compute(result));
                     state = next_state;
                 }
                 Step::Webview {
@@ -1138,24 +1120,21 @@ impl FeedAuthFlow for JsFeed {
     type SupportAuth = JsSupportAuth;
 
     fn supports_auth(&self) -> Option<Self::SupportAuth> {
-        self.has_login.then_some(JsSupportAuth)
+        self.handlers.login.as_ref().map(|_| JsSupportAuth)
     }
 
     fn auth_entry(&self, _support: &Self::SupportAuth) -> Result<AuthEntry> {
-        let entry = self.feed_object.with_realm(|ctx, feed_object| {
-            let result = call_handler(&ctx, &feed_object, LOGIN_ENTRY_HANDLER, &[])?;
-            Ok(read_auth_entry(&result))
-        })?;
+        let entry = self.handlers.login()?.entry.call(())?;
         Self::validate_user_agent(&entry.user_agent)?;
         Ok(entry)
     }
 
     fn parse_auth(&self, _support: &Self::SupportAuth, page: &AuthPageContext) -> Result<AuthInfo> {
-        self.feed_object.with_realm(move |ctx, feed_object| {
-            let page_arg = page.into_js(&ctx)?;
-            let result = call_handler(&ctx, &feed_object, LOGIN_PARSE_HANDLER, &[page_arg])?;
-            Ok(read_auth_result(&ctx, &result))
-        })
+        self.handlers
+            .login()?
+            .parse
+            .call((page,))
+            .map(|ParsedAuth(value)| value)
     }
 
     fn set_auth_info(
@@ -1175,7 +1154,7 @@ impl FeedAuthFlow for JsFeed {
         if !has_auth {
             return Ok(AuthStatus::LoggedOut);
         }
-        if !self.has_auth_status {
+        if self.handlers.login()?.status.is_none() {
             return Ok(AuthStatus::LoggedIn);
         }
         let operation = JsOperation::AuthStatus;
