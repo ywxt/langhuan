@@ -1,17 +1,16 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-
+import 'package:langhuan/domain/feed_models.dart';
+import 'package:langhuan/features/feeds/feed_preview_model.dart';
 import 'package:langhuan/features/feeds/feed_providers.dart';
 import 'package:langhuan/features/feeds/feeds_page.dart';
-import 'package:langhuan/shared/widgets/swipe_action_card.dart';
-import 'package:langhuan/features/feeds/feed_service.dart';
 import 'package:langhuan/features/feeds/widgets/feed_card.dart';
 import 'package:langhuan/features/feeds/widgets/feed_visuals.dart';
-import 'package:langhuan/shared/widgets/configuration_list_card.dart';
 import 'package:langhuan/l10n/app_localizations.dart';
 import 'package:langhuan/rust_init.dart';
+import 'package:langhuan/shared/widgets/configuration_list_card.dart';
+import 'package:langhuan/shared/widgets/swipe_action_card.dart';
 import 'package:langhuan/src/rust/api/types.dart';
 
 import '../fake_feed_service.dart';
@@ -46,12 +45,7 @@ const _invalidFeed = FeedMetaItem(
 
 Widget _testApp(Widget child) {
   return MaterialApp(
-    localizationsDelegates: const [
-      AppLocalizations.delegate,
-      GlobalMaterialLocalizations.delegate,
-      GlobalWidgetsLocalizations.delegate,
-      GlobalCupertinoLocalizations.delegate,
-    ],
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     home: Scaffold(body: child),
   );
@@ -243,12 +237,7 @@ void main() {
           ),
         ],
         child: MaterialApp(
-          localizationsDelegates: const [
-            AppLocalizations.delegate,
-            GlobalMaterialLocalizations.delegate,
-            GlobalWidgetsLocalizations.delegate,
-            GlobalCupertinoLocalizations.delegate,
-          ],
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: Consumer(

@@ -1,16 +1,14 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:langhuan/domain/feed_models.dart';
 import 'package:langhuan/features/bookshelf/bookshelf_page.dart';
-import 'package:langhuan/features/bookshelf/bookshelf_operation.dart';
 import 'package:langhuan/features/bookshelf/bookshelf_provider.dart';
-import 'package:langhuan/features/feeds/feed_service.dart';
+import 'package:langhuan/features/bookshelf/widgets/book_cover.dart';
 import 'package:langhuan/l10n/app_localizations.dart';
 import 'package:langhuan/shared/widgets/loading.dart';
-import 'package:langhuan/features/bookshelf/widgets/book_cover.dart';
 
 const _book = BookshelfItemModel(
   feedId: 'feed-1',
@@ -97,12 +95,7 @@ Widget _testApp(
     ],
     child: MaterialApp.router(
       routerConfig: router,
-      localizationsDelegates: const [
-        AppLocalizations.delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-      ],
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
     ),
   );

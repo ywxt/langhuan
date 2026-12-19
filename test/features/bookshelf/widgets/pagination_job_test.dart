@@ -1,9 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-
+import 'package:langhuan/data/paragraph_id.dart';
 import 'package:langhuan/features/bookshelf/widgets/page_breaker.dart';
-import 'package:langhuan/features/feeds/feed_service.dart'
-    show ParagraphIdStringExt;
 import 'package:langhuan/src/rust/api/types.dart';
 
 void main() {
@@ -16,10 +14,7 @@ void main() {
   List<ParagraphContent> chapter() => [
     for (var i = 0; i < 40; i++)
       switch (i % 10) {
-        0 => ParagraphContent.title(
-          id: pid('t$i'),
-          text: '第${i + 1}章 標題',
-        ),
+        0 => ParagraphContent.title(id: pid('t$i'), text: '第${i + 1}章 標題'),
         3 => ParagraphContent.image(
           id: pid('g$i'),
           url: 'https://example.invalid/x.png',
@@ -46,9 +41,7 @@ void main() {
             '${page.chapterId}: '
             '${page.items.map((item) {
               final tail = item.endOffset == null ? '' : '..${item.endOffset}';
-              final tracking = item.letterSpacing == null
-                  ? ''
-                  : '(ls=${item.letterSpacing})';
+              final tracking = item.letterSpacing == null ? '' : '(ls=${item.letterSpacing})';
               final gap = item.badgeGap == null ? '' : '(gap=${item.badgeGap})';
               return '${item.paragraphId}#${item.paragraphIndex}'
                   '@${item.startOffset ?? 0}$tail$tracking$gap';
@@ -56,15 +49,14 @@ void main() {
       )
       .join('\n');
 
-  PageBreaker breakerFor(Size pageSize, TextDirection direction) =>
-      PageBreaker(
-        pageSize: pageSize,
-        textStyle: const TextStyle(fontSize: 16, height: 1.5),
-        titleStyle: const TextStyle(fontSize: 24),
-        paragraphSpacing: 12,
-        imageHeight: 100,
-        textDirection: direction,
-      );
+  PageBreaker breakerFor(Size pageSize, TextDirection direction) => PageBreaker(
+    pageSize: pageSize,
+    textStyle: const TextStyle(fontSize: 16, height: 1.5),
+    titleStyle: const TextStyle(fontSize: 24),
+    paragraphSpacing: 12,
+    imageHeight: 100,
+    textDirection: direction,
+  );
 
   test('stepped pagination matches the synchronous result exactly', () {
     const sizes = [Size(300, 400), Size(240, 120), Size(380, 700)];
@@ -78,8 +70,9 @@ void main() {
         final breaker = breakerFor(size, direction);
         for (final withBadges in [false, true]) {
           final items = chapter();
-          final badgeSizes =
-              withBadges ? badgeSizesFor(items) : const <String, Size>{};
+          final badgeSizes = withBadges
+              ? badgeSizesFor(items)
+              : const <String, Size>{};
           final sync = breaker.computePages(
             items,
             chapterId: 'ch',

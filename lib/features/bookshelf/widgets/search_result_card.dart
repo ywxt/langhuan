@@ -1,9 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../../../domain/feed_models.dart';
 import '../../../shared/theme/app_theme.dart';
 import '../../../shared/widgets/cover_image.dart';
 import '../../../shared/widgets/cover_placeholder.dart';
-import '../../feeds/feed_service.dart';
 import 'book_cover_hero.dart';
 
 /// Card-style search result with book cover, title, author, and description.

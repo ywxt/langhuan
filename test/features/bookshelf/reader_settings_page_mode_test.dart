@@ -1,12 +1,41 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-
+import 'package:flutter_test/flutter_test.dart';
+import 'package:langhuan/domain/reader_position.dart';
 import 'package:langhuan/features/bookshelf/reader_settings_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('custom font labels come from the file path', () {
+    for (final path in ['/fonts/book.ttf', r'C:\fonts\book.ttf']) {
+      final settings = ReaderSettingsState(customFontFilePath: path);
+      expect(settings.customFontDisplayName, 'book.ttf');
+      expect(
+        settings.copyWith(customFontFilePath: () => null).customFontDisplayName,
+        isNull,
+      );
+    }
+  });
+
+  test('retired font presets and invalid mode indices are ignored', () async {
+    SharedPreferences.setMockInitialValues({
+      'reader.fontFamily': 'serif',
+      'reader.customFontDisplayName': 'stale.ttf',
+      'reader.pageMode': -1,
+      'reader.themeMode': 999,
+    });
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(readerSettingsProvider);
+    await Future<void>.delayed(Duration.zero);
+    final settings = container.read(readerSettingsProvider);
+    expect(settings.fontFamily, isNull);
+    expect(settings.customFontDisplayName, isNull);
+    expect(settings.pageMode, ReaderPageMode.horizontal);
+    expect(settings.themeMode, ReaderThemeMode.system);
+  });
 
   test('page mode defaults to horizontal', () async {
     SharedPreferences.setMockInitialValues({});

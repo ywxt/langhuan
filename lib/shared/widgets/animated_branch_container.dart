@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Keeps every stateful-shell branch alive while animating between them.
 class AnimatedBranchContainer extends StatelessWidget {

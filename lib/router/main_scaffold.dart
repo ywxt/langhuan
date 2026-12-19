@@ -1,11 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../l10n/app_localizations.dart';
-import '../../features/bookshelf/listening/listening_providers.dart';
-import '../../features/bookshelf/listening/listening_panel.dart';
-import '../cache_stats_provider.dart';
+import '../features/bookshelf/listening/listening_panel.dart';
+import '../features/bookshelf/listening/listening_providers.dart';
+import '../l10n/app_localizations.dart';
+import '../shared/cache_stats_provider.dart';
 
 class MainScaffold extends ConsumerStatefulWidget {
   const MainScaffold({super.key, required this.navigationShell});

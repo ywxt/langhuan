@@ -1,12 +1,13 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../rust_init.dart';
 import '../../shared/theme/app_theme.dart';
+import '../../shared/utils/errors.dart';
 import '../../shared/utils/snackbars.dart';
 import '../../shared/widgets/chapter_scrollbar.dart';
 import '../../shared/widgets/confirm_dialog.dart';
@@ -21,7 +22,6 @@ import 'reading_progress_provider.dart';
 import 'widgets/book_cover.dart';
 import 'widgets/book_cover_hero.dart';
 import 'widgets/chapter_cache_indicator.dart';
-import 'widgets/reader_types.dart';
 
 class BookDetailRouteExtra {
   const BookDetailRouteExtra({this.coverUrl, this.title, this.author});

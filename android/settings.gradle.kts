@@ -23,9 +23,9 @@ buildscript {
         mavenCentral()
     }
     dependencies {
-        // AGP 9.2 bundles Kotlin 2.2.10; Flutter 3.47 requires >= 2.2.20.
+        // Match the Kotlin dependency in Flutter’s Gradle plugin.
         // Upgrade the compiler/API used by built-in Kotlin without applying KGP.
-        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.0")
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.10")
     }
 }
 

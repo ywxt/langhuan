@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,6 +8,7 @@ import 'package:langhuan/rust_init.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../shared/theme/app_theme.dart';
+import '../../shared/utils/errors.dart';
 import '../../shared/widgets/empty_state.dart';
 import '../../shared/widgets/error_state.dart';
 import '../../shared/widgets/loading.dart';
@@ -18,7 +19,6 @@ import 'book_detail_page.dart';
 import 'search_history_provider.dart';
 import 'widgets/book_cover_hero.dart';
 import 'widgets/feed_selector.dart';
-import 'widgets/reader_types.dart';
 import 'widgets/search_result_card.dart';
 
 // ---------------------------------------------------------------------------

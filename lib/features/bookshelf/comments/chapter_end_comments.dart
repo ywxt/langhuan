@@ -1,13 +1,14 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../../../data/reader_source.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/theme/app_theme.dart';
 import '../../../src/rust/api/comments.dart';
-import '../../feeds/feed_service.dart';
 import 'comment_cards.dart';
 import 'comments_controller.dart';
+import 'comments_footer.dart';
 import 'comments_panel.dart';
 
 /// The chapter's comment thread, rendered at the end of the chapter.
@@ -28,7 +29,7 @@ class ChapterEndComments extends StatefulWidget {
     this.scrollable = false,
   });
 
-  final FeedService service;
+  final ReaderSource service;
   final String feedId;
   final String bookId;
   final String chapterId;
@@ -92,7 +93,7 @@ class _ChapterEndCommentsState extends State<ChapterEndComments> {
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
-        final children = [_buildHeader(context), ..._buildBody(context)];
+        final children = [_buildHeader(context), ..._buildBody()];
         if (widget.scrollable) {
           return ListView(
             // Pages of the horizontal reader stay put for horizontal pans;
@@ -120,7 +121,8 @@ class _ChapterEndCommentsState extends State<ChapterEndComments> {
   Widget _buildHeader(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context);
-    return Padding(      padding: const EdgeInsets.fromLTRB(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
         LanghuanTheme.spaceMd,
         LanghuanTheme.spaceMd,
         LanghuanTheme.spaceSm,
@@ -158,13 +160,13 @@ class _ChapterEndCommentsState extends State<ChapterEndComments> {
     );
   }
 
-  List<Widget> _buildBody(BuildContext context) {
+  List<Widget> _buildBody() {
     final controller = widget.controller;
     final items = controller.items;
 
     if (items.isEmpty) {
       if (controller.error != null) {
-        return [_buildError(context)];
+        return [CommentsFooter(controller: controller)];
       }
       // Skeleton only while the content is unknown: a first fetch in
       // flight or not yet completed. A recycled section on a settled
@@ -179,50 +181,7 @@ class _ChapterEndCommentsState extends State<ChapterEndComments> {
     return [
       for (final comment in items)
         CommentCard(comment: comment, onOpenReplies: _openReplies),
-      _buildFooter(context),
+      CommentsFooter(controller: controller),
     ];
-  }
-
-  Widget _buildFooter(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final controller = widget.controller;
-    if (controller.error != null) return _buildError(context);
-    if (controller.loading) {
-      return const Padding(
-        padding: EdgeInsets.all(LanghuanTheme.spaceLg),
-        child: Center(child: CircularProgressIndicator()),
-      );
-    }
-    if (controller.hasMore) {
-      return Padding(
-        padding: const EdgeInsets.all(LanghuanTheme.spaceSm),
-        child: Center(
-          child: TextButton(
-            onPressed: controller.loadMore,
-            child: Text(l10n.commentsMore),
-          ),
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.all(LanghuanTheme.spaceLg),
-      child: Center(
-        child: Text(
-          l10n.commentsEnd,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildError(BuildContext context) {
-    return CommentsErrorBlock(
-      error: widget.controller.error,
-      onRetry: widget.controller.loadMore,
-      feedId: widget.feedId,
-      onAuthenticated: widget.controller.refresh,
-    );
   }
 }

@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../../../domain/feed_models.dart';
 import '../../../l10n/app_localizations.dart';
-import '../../feeds/feed_service.dart';
 import 'reader_bottom_bar.dart';
 import 'reader_top_bar.dart';
 import 'reader_types.dart';

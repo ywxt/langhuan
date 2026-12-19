@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../domain/feed_models.dart';
 import '../../rust_init.dart';
 import '../../src/rust/api/types.dart';
 import '../transformers/transformer_settings.dart';

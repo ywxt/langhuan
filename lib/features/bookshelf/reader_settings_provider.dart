@@ -1,10 +1,11 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../domain/reader_position.dart';
 import '../../shared/theme/app_theme.dart';
 
 enum ReaderThemeMode { system, light, dark, sepia, custom }
@@ -32,39 +33,6 @@ class ReaderCustomTheme {
   );
 }
 
-/// How the reader advances through content.
-///
-/// Order matters: index 0 is the default for existing readers.
-enum ReaderPageMode { horizontal, vertical }
-
-class ReaderFontOption {
-  const ReaderFontOption({
-    required this.id,
-    required this.label,
-    required this.family,
-  });
-
-  final String id;
-  final String label;
-  final String? family;
-}
-
-const readerFontOptions = <ReaderFontOption>[
-  ReaderFontOption(id: 'system', label: 'System Default', family: null),
-  ReaderFontOption(
-    id: 'noto_sans_cjk_sc',
-    label: 'Noto Sans CJK SC',
-    family: 'Noto Sans CJK SC',
-  ),
-  ReaderFontOption(
-    id: 'noto_serif_cjk_sc',
-    label: 'Noto Serif CJK SC',
-    family: 'Noto Serif CJK SC',
-  ),
-  ReaderFontOption(id: 'serif', label: 'Serif', family: 'serif'),
-  ReaderFontOption(id: 'monospace', label: 'Monospace', family: 'monospace'),
-];
-
 class ReaderSettingsState {
   static const minFontScale = 0.5;
   static const maxFontScale = 3.0;
@@ -73,7 +41,6 @@ class ReaderSettingsState {
     this.fontScale = 1.0,
     this.fontFamily,
     this.customFontFilePath,
-    this.customFontDisplayName,
     this.letterSpacing = 0.0,
     this.paragraphSpacing = 16.0,
     this.lineHeight = 1.8,
@@ -86,7 +53,8 @@ class ReaderSettingsState {
   final double fontScale;
   final String? fontFamily;
   final String? customFontFilePath;
-  final String? customFontDisplayName;
+  String? get customFontDisplayName =>
+      customFontFilePath?.replaceAll('\\', '/').split('/').last;
   final double letterSpacing;
   final double paragraphSpacing;
   final double lineHeight;
@@ -103,7 +71,6 @@ class ReaderSettingsState {
     double? fontScale,
     String? Function()? fontFamily,
     String? Function()? customFontFilePath,
-    String? Function()? customFontDisplayName,
     double? letterSpacing,
     double? paragraphSpacing,
     double? lineHeight,
@@ -118,9 +85,6 @@ class ReaderSettingsState {
       customFontFilePath: customFontFilePath != null
           ? customFontFilePath()
           : this.customFontFilePath,
-      customFontDisplayName: customFontDisplayName != null
-          ? customFontDisplayName()
-          : this.customFontDisplayName,
       letterSpacing: letterSpacing ?? this.letterSpacing,
       paragraphSpacing: paragraphSpacing ?? this.paragraphSpacing,
       lineHeight: lineHeight ?? this.lineHeight,
@@ -134,9 +98,7 @@ class ReaderSettingsState {
 
 class ReaderSettingsNotifier extends Notifier<ReaderSettingsState> {
   static const _kFontScale = 'reader.fontScale';
-  static const _kFontFamily = 'reader.fontFamily';
   static const _kCustomFontFilePath = 'reader.customFontFilePath';
-  static const _kCustomFontDisplayName = 'reader.customFontDisplayName';
   static const _kLetterSpacing = 'reader.letterSpacing';
   static const _kParagraphSpacing = 'reader.paragraphSpacing';
   static const _kLineHeight = 'reader.lineHeight';
@@ -169,17 +131,6 @@ class ReaderSettingsNotifier extends Notifier<ReaderSettingsState> {
     _persistState();
   }
 
-  void setFontFamily(String? fontFamily) {
-    final normalized = fontFamily?.trim();
-    state = state.copyWith(
-      fontFamily: () =>
-          (normalized == null || normalized.isEmpty) ? null : normalized,
-      customFontFilePath: () => null,
-      customFontDisplayName: () => null,
-    );
-    _persistState();
-  }
-
   Future<void> loadFontFromFile(String filePath) async {
     await _loadFontFromFile(filePath, persist: true);
   }
@@ -193,20 +144,16 @@ class ReaderSettingsNotifier extends Notifier<ReaderSettingsState> {
 
     // Already registered this session: reuse the family (see
     // [_fontFamiliesByPath] for why re-registering is not an option).
-    final existing = _fontFamiliesByPath[trimmed];
-    if (existing != null) {
-      state = state.copyWith(
-        fontFamily: () => existing,
-        customFontFilePath: () => trimmed,
-        customFontDisplayName: () => _fileNameFromPath(trimmed),
-      );
-      if (persist) {
-        _persistState();
-      }
-      return;
-    }
+    final family = _fontFamiliesByPath[trimmed] ?? await _registerFont(trimmed);
+    state = state.copyWith(
+      fontFamily: () => family,
+      customFontFilePath: () => trimmed,
+    );
+    if (persist) await _persistState();
+  }
 
-    final file = File(trimmed);
+  Future<String> _registerFont(String path) async {
+    final file = File(path);
     final bytes = await file.readAsBytes();
     if (bytes.isEmpty) {
       throw StateError('Selected font file is empty');
@@ -216,33 +163,15 @@ class ReaderSettingsNotifier extends Notifier<ReaderSettingsState> {
     final loader = FontLoader(family)
       ..addFont(Future<ByteData>.value(ByteData.sublistView(bytes)));
     await loader.load();
-    _fontFamiliesByPath[trimmed] = family;
-
-    state = state.copyWith(
-      fontFamily: () => family,
-      customFontFilePath: () => trimmed,
-      customFontDisplayName: () => _fileNameFromPath(trimmed),
-    );
-    if (persist) {
-      _persistState();
-    }
+    return _fontFamiliesByPath[path] = family;
   }
 
   void clearCustomFont() {
     state = state.copyWith(
       fontFamily: () => null,
       customFontFilePath: () => null,
-      customFontDisplayName: () => null,
     );
     _persistState();
-  }
-
-  String _fileNameFromPath(String path) {
-    final normalized = path.replaceAll('\\', '/');
-    final parts = normalized.split('/');
-    if (parts.isEmpty) return path;
-    final name = parts.last.trim();
-    return name.isEmpty ? path : name;
   }
 
   void setLetterSpacing(double letterSpacing) {
@@ -303,23 +232,12 @@ class ReaderSettingsNotifier extends Notifier<ReaderSettingsState> {
     final lineHeight = (prefs.getDouble(_kLineHeight) ?? state.lineHeight)
         .clamp(1.2, 2.4);
 
-    final themeIndex = prefs.getInt(_kThemeMode);
-    final pageModeIndex = prefs.getInt(_kPageMode);
-    final storedShowComments = prefs.getBool(_kShowComments);
-
-    final restoredThemeMode =
-        themeIndex != null &&
-            themeIndex >= 0 &&
-            themeIndex < ReaderThemeMode.values.length
-        ? ReaderThemeMode.values[themeIndex]
-        : state.themeMode;
-
-    final restoredPageMode =
-        pageModeIndex != null &&
-            pageModeIndex >= 0 &&
-            pageModeIndex < ReaderPageMode.values.length
-        ? ReaderPageMode.values[pageModeIndex]
-        : state.pageMode;
+    T restoredEnum<T extends Enum>(String key, List<T> values, T fallback) {
+      final index = prefs.getInt(key);
+      return index != null && index >= 0 && index < values.length
+          ? values[index]
+          : fallback;
+    }
 
     final customTheme = ReaderCustomTheme(
       background: Color(
@@ -337,39 +255,28 @@ class ReaderSettingsNotifier extends Notifier<ReaderSettingsState> {
     );
 
     final storedFilePath = prefs.getString(_kCustomFontFilePath);
-    final storedDisplayName = prefs.getString(_kCustomFontDisplayName);
-    final storedFontFamily = prefs.getString(_kFontFamily);
-
-    // A stored font FILE gets its family from the load below: the stored
-    // name is from a previous session and resolves to nothing — applying
-    // it would flash the default font and reflow every page twice.
-    // Only preset families ('serif', …) restore directly.
-    final hasFileFont = storedFilePath != null && storedFilePath.isNotEmpty;
 
     state = state.copyWith(
       fontScale: fontScale,
       letterSpacing: letterSpacing,
       paragraphSpacing: paragraphSpacing,
       lineHeight: lineHeight,
-      themeMode: restoredThemeMode,
+      themeMode: restoredEnum(
+        _kThemeMode,
+        ReaderThemeMode.values,
+        state.themeMode,
+      ),
       customTheme: customTheme,
-      pageMode: restoredPageMode,
-      showComments: storedShowComments ?? state.showComments,
-      fontFamily: () => hasFileFont ? null : storedFontFamily,
+      pageMode: restoredEnum(_kPageMode, ReaderPageMode.values, state.pageMode),
+      showComments: prefs.getBool(_kShowComments) ?? state.showComments,
       customFontFilePath: () => storedFilePath,
-      customFontDisplayName: () => storedDisplayName,
     );
 
     if (storedFilePath != null && storedFilePath.isNotEmpty) {
       try {
         await _loadFontFromFile(storedFilePath, persist: false);
       } catch (_) {
-        state = state.copyWith(
-          fontFamily: () => null,
-          customFontFilePath: () => null,
-          customFontDisplayName: () => null,
-        );
-        _persistState();
+        clearCustomFont();
       }
     }
   }
@@ -378,25 +285,11 @@ class ReaderSettingsNotifier extends Notifier<ReaderSettingsState> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble(_kFontScale, state.fontScale);
 
-    final family = state.fontFamily;
-    if (family == null || family.isEmpty) {
-      await prefs.remove(_kFontFamily);
-    } else {
-      await prefs.setString(_kFontFamily, family);
-    }
-
     final customPath = state.customFontFilePath;
     if (customPath == null || customPath.isEmpty) {
       await prefs.remove(_kCustomFontFilePath);
     } else {
       await prefs.setString(_kCustomFontFilePath, customPath);
-    }
-
-    final displayName = state.customFontDisplayName;
-    if (displayName == null || displayName.isEmpty) {
-      await prefs.remove(_kCustomFontDisplayName);
-    } else {
-      await prefs.setString(_kCustomFontDisplayName, displayName);
     }
 
     await prefs.setDouble(_kLetterSpacing, state.letterSpacing);

@@ -1,7 +1,8 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../../domain/feed_models.dart';
 import '../../l10n/app_localizations.dart';
 import '../../shared/theme/app_theme.dart';
 import '../../shared/utils/errors.dart';
@@ -17,9 +18,14 @@ import 'feed_service.dart';
 /// reducer, which retries with the fresh session. Leaving the page
 /// cancels the operation instead.
 class WebviewVerifyPage extends StatefulWidget {
-  const WebviewVerifyPage({super.key, required this.prompt});
+  const WebviewVerifyPage({
+    super.key,
+    required this.prompt,
+    required this.service,
+  });
 
   final WebviewPromptModel prompt;
+  final FeedService service;
 
   @override
   State<WebviewVerifyPage> createState() => _WebviewVerifyPageState();
@@ -72,7 +78,7 @@ class _WebviewVerifyPageState extends State<WebviewVerifyPage> {
 
     try {
       final snapshot = await session.snapshot();
-      await FeedService.instance.completeWebview(
+      await widget.service.completeWebview(
         requestId: widget.prompt.requestId,
         currentUrl: snapshot.currentUrl,
         html: snapshot.html,
@@ -100,7 +106,7 @@ class _WebviewVerifyPageState extends State<WebviewVerifyPage> {
     if (_canceled || _isSubmitting) return;
     _canceled = true;
     try {
-      await FeedService.instance.cancelWebview(widget.prompt.requestId);
+      await widget.service.cancelWebview(widget.prompt.requestId);
     } catch (_) {
       // The operation was already gone; nothing else to do.
     }

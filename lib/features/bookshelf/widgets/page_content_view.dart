@@ -1,11 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../shared/theme/app_theme.dart';
-import '../../../shared/widgets/loading.dart';
 import '../../../src/rust/api/types.dart';
-import 'comment_badge.dart';
 import 'page_breaker.dart';
-import 'reader_typography.dart';
+import 'paragraph_view.dart';
 
 /// Renders a single computed [PageContent] — a list of [PageItem]s that
 /// together fill one page of the horizontal-paging reader.
@@ -49,7 +47,6 @@ class PageContentView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final items = page.items;
 
     return ClipRect(
@@ -72,7 +69,7 @@ class PageContentView extends StatelessWidget {
               // page ([PageContent.extraGap]); other pages pass a zero
               // leftover.
               if (i > 0) SizedBox(height: paragraphSpacing + page.extraGap),
-              _buildItem(context, theme, items[i]),
+              _buildItem(items[i]),
             ],
           ],
         ),
@@ -80,7 +77,7 @@ class PageContentView extends StatelessWidget {
     );
   }
 
-  Widget _buildItem(BuildContext context, ThemeData theme, PageItem item) {
+  Widget _buildItem(PageItem item) {
     final source = item.source;
     final isSelected = selectedParagraphId == item.paragraphId;
 
@@ -96,144 +93,27 @@ class PageContentView extends StatelessWidget {
     final badgeTap = badgeCount != null && onParagraphComments != null
         ? () => onParagraphComments!(page.chapterId, source)
         : null;
-    Widget child = _buildContent(
-      context,
-      theme,
-      item,
-      source,
-      badgeCount,
-      badgeTap,
-    );
-
-    if (isSelected) {
-      child = DecoratedBox(
-        decoration: BoxDecoration(
-          color: theme.colorScheme.primary.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(4),
-        ),
-        child: child,
-      );
-    }
-
-    if (onParagraphLongPress != null) {
-      // Scope the context to this item: the view's own context resolves to
-      // the whole-page render object, which would place the selection
-      // overlay at the page top instead of next to the pressed paragraph.
-      return Builder(
-        builder: (itemContext) {
-          void selectParagraph() {
-            final box = itemContext.findRenderObject() as RenderBox?;
-            if (box == null || !box.hasSize) return;
-            final topLeft = box.localToGlobal(Offset.zero);
-            onParagraphLongPress!(item.paragraphId, source, topLeft & box.size);
-          }
-
-          return GestureDetector(
-            onLongPress: selectParagraph,
-            onSecondaryTapUp: (_) => selectParagraph(),
-            child: child,
-          );
-        },
-      );
-    }
-    return child;
-  }
-
-  Widget _buildContent(
-    BuildContext context,
-    ThemeData theme,
-    PageItem item,
-    ParagraphContent source,
-    int? badgeCount,
-    VoidCallback? badgeTap,
-  ) {
-    final typo = ReaderTypography(
-      textTheme: theme.textTheme,
+    return ParagraphView(
+      paragraph: source,
+      visibleText: item.isPartial ? item.visibleText : null,
+      isContinuation: (item.startOffset ?? 0) > 0,
+      continuesOnNextPage:
+          source is ParagraphContent_Text &&
+          item.endOffset != null &&
+          item.endOffset! < source.content.length,
       fontScale: fontScale,
       fontFamily: fontFamily,
-      letterSpacing: letterSpacing,
+      letterSpacing: item.letterSpacing ?? letterSpacing,
       lineHeight: lineHeight,
+      paragraphSpacing: LanghuanTheme.spaceSm,
+      selected: isSelected,
+      onLongPress: onParagraphLongPress == null
+          ? null
+          : (rect) => onParagraphLongPress!(item.paragraphId, source, rect),
+      commentCount: badgeCount,
+      badgeGap: item.badgeGap,
+      badgeCompact: item.badgeCompact,
+      onCommentTap: badgeTap,
     );
-    if (source is ParagraphContent_Title) {
-      return BadgedText(
-        text: item.isPartial ? item.visibleText : source.text,
-        // A null per-item spacing inherits the recipe's spacing.
-        style: typo.title.copyWith(letterSpacing: item.letterSpacing),
-        textAlign: TextAlign.center,
-        commentCount: badgeCount,
-        badgeGap: item.badgeGap,
-        badgeCompact: item.badgeCompact,
-        onCommentTap: badgeTap,
-      );
-    }
-
-    if (source is ParagraphContent_Text) {
-      return BadgedText(
-        text: item.isPartial ? item.visibleText : source.content,
-        firstLineIndent: (item.startOffset ?? 0) == 0
-            ? source.layout.firstLineIndent.toDouble()
-            : 0,
-        style: typo.body.copyWith(letterSpacing: item.letterSpacing),
-        textAlign: ReaderTypography.bodyAlign,
-        continuesOnNextPage:
-            item.endOffset != null && item.endOffset! < source.content.length,
-        commentCount: badgeCount,
-        badgeGap: item.badgeGap,
-        badgeCompact: item.badgeCompact,
-        onCommentTap: badgeTap,
-      );
-    }
-
-    if (source is ParagraphContent_Image) {
-      final screenWidth = MediaQuery.sizeOf(context).width;
-      final dpr = MediaQuery.devicePixelRatioOf(context);
-      final cacheWidth = (screenWidth * dpr).round();
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ClipRRect(
-            borderRadius: LanghuanTheme.borderRadiusMd,
-            child: Image.network(
-              source.url,
-              fit: BoxFit.cover,
-              cacheWidth: cacheWidth,
-              loadingBuilder: (context, child, progress) {
-                if (progress == null) return child;
-                return const AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: Center(child: LanghuanSpinner()),
-                );
-              },
-              errorBuilder: (_, _, _) => const AspectRatio(
-                aspectRatio: 16 / 9,
-                child: Center(child: Icon(Icons.broken_image_outlined)),
-              ),
-            ),
-          ),
-          if (source.alt != null && source.alt!.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: LanghuanTheme.spaceSm),
-              child: Text(
-                source.alt!,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-                textAlign: TextAlign.center,
-              ),
-            ),
-          if (badgeCount != null)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Padding(
-                padding: const EdgeInsets.only(top: LanghuanTheme.spaceSm),
-                child: CommentBadge(count: badgeCount, onTap: badgeTap),
-              ),
-            ),
-        ],
-      );
-    }
-
-    return const SizedBox.shrink();
   }
 }

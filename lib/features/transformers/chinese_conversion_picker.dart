@@ -1,8 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
-import '../../../l10n/app_localizations.dart';
-import '../../../shared/theme/app_theme.dart';
-import '../../../src/rust/api/types.dart';
+import '../../l10n/app_localizations.dart';
+import '../../shared/theme/app_theme.dart';
+import '../../src/rust/api/types.dart';
 
 String chineseConversionLabel(
   AppLocalizations l10n,

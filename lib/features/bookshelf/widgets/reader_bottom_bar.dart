@@ -1,8 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../../../domain/feed_models.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/theme/app_theme.dart';
-import '../../feeds/feed_service.dart';
 
 /// Bottom bar shown in the reader when the user taps the screen.
 ///

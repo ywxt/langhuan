@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../domain/feed_models.dart';
 import 'feed_providers.dart';
-import 'feed_service.dart';
 
 // ---------------------------------------------------------------------------
 // Search state
@@ -60,7 +60,6 @@ class SearchState {
 
   bool get hasError => error != null;
   bool get hasItems => groups.any((group) => group.items.isNotEmpty);
-  bool get isIdle => !isLoading && !isLoadingMore && !hasError;
 
   SearchState copyWith({
     String? keyword,

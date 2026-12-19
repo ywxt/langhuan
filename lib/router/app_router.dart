@@ -1,21 +1,22 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../features/bookshelf/bookshelf_page.dart';
+import '../domain/feed_models.dart';
 import '../features/bookshelf/book_detail_page.dart';
+import '../features/bookshelf/bookshelf_page.dart';
 import '../features/bookshelf/reader_page.dart';
 import '../features/bookshelf/search_page.dart';
 import '../features/developer/developer_tools_page.dart';
 import '../features/feeds/feed_auth_page.dart';
-import '../features/feeds/feed_service.dart';
+import '../features/feeds/feed_providers.dart';
 import '../features/feeds/feeds_page.dart';
 import '../features/feeds/webview_verify_page.dart';
 import '../features/settings/settings_page.dart';
 import '../shared/developer_mode_provider.dart';
 import '../shared/theme/fade_slide_page_transitions_builder.dart';
 import '../shared/widgets/animated_branch_container.dart';
-import '../shared/widgets/main_scaffold.dart';
+import 'main_scaffold.dart';
 
 final _rootNavigatorKey = GlobalKey<NavigatorState>();
 
@@ -176,7 +177,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           if (prompt == null) {
             return _transitionPage(state, const SizedBox.shrink());
           }
-          return _transitionPage(state, WebviewVerifyPage(prompt: prompt));
+          return _transitionPage(
+            state,
+            WebviewVerifyPage(
+              prompt: prompt,
+              service: ref.read(feedServiceProvider),
+            ),
+          );
         },
       ),
     ],

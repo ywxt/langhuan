@@ -1,15 +1,15 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-
+import 'package:langhuan/domain/feed_models.dart';
+import 'package:langhuan/domain/reader_position.dart';
 import 'package:langhuan/features/bookshelf/reader_screen_controller.dart';
 import 'package:langhuan/features/bookshelf/reading_progress_provider.dart';
 import 'package:langhuan/features/bookshelf/widgets/reader_controller.dart';
 import 'package:langhuan/features/bookshelf/widgets/reader_types.dart';
 import 'package:langhuan/features/feeds/feed_providers.dart';
-import 'package:langhuan/features/feeds/feed_service.dart';
 import 'package:langhuan/src/rust/api/types.dart';
 
 import '../feeds/fake_feed_service.dart';
@@ -97,6 +97,32 @@ void main() {
     );
   }
 
+  testWidgets('error placeholders preserve the queued paragraph save', (
+    tester,
+  ) async {
+    final saves = <String>[];
+    final (controller, container, _) = await pumpHost(
+      tester,
+      service: baseService(
+        onProgressSaved: (f, b, c, p, offset) => saves.add(p),
+      ),
+    );
+    await controller.initialize();
+    controller.onPositionChanged(
+      const ReaderPosition(chapterId: 'c1', paragraphId: 'p1'),
+    );
+    controller.onPositionChanged(
+      const ReaderPosition(
+        chapterId: 'c2',
+        paragraphId: '',
+        isPlaceholder: true,
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(saves, ['p1']);
+    expect(container.read(readingProgressProvider).activeChapterId, 'c2');
+  });
+
   testWidgets('audio owns persisted progress while browsing stays current', (
     tester,
   ) async {
@@ -160,9 +186,9 @@ void main() {
       expect(controller.chapters.length, 3);
       expect(seen, [('f1', 'b1', 3)]);
       // The saved progress drives the initial jump, page-precisely.
-      expect(reader.pendingChapterId, 'c2');
-      expect(reader.pendingParagraphId, 'p5');
-      expect(reader.pendingCharOffset, 12);
+      expect(reader.pendingJump?.chapterId, 'c2');
+      expect(reader.pendingJump?.paragraphId, 'p5');
+      expect(reader.pendingJump?.charOffset, 12);
     });
 
     testWidgets('an explicit initial chapter overrides saved progress', (
@@ -187,9 +213,9 @@ void main() {
       await controller.initialize();
       await tester.pump(const Duration(milliseconds: 600));
 
-      expect(reader.pendingChapterId, 'c3');
-      expect(reader.pendingParagraphId, 'p9');
-      expect(reader.pendingCharOffset, 0);
+      expect(reader.pendingJump?.chapterId, 'c3');
+      expect(reader.pendingJump?.paragraphId, 'p9');
+      expect(reader.pendingJump?.charOffset, 0);
     });
 
     testWidgets('persists an opened chapter before its paragraphs load', (
@@ -228,7 +254,7 @@ void main() {
       await controller.initialize();
       await tester.pump(const Duration(milliseconds: 600));
 
-      expect(reader.pendingChapterId, 'c1');
+      expect(reader.pendingJump?.chapterId, 'c1');
     });
 
     testWidgets('a failing chapter load records the error', (tester) async {
@@ -436,7 +462,7 @@ void main() {
       await controller.refreshChapters();
       expect(controller.chapters.last.id, 'c4');
       expect(controller.isRefreshingChapter, isFalse);
-      expect(reader.pendingChapterId, isNull);
+      expect(reader.pendingJump?.chapterId, isNull);
       await tester.pump(const Duration(milliseconds: 600));
     },
   );

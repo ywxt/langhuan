@@ -10,7 +10,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:langhuan/features/bookshelf/bookshelf_operation.dart';
+import 'package:langhuan/domain/feed_models.dart';
 import 'package:langhuan/features/feeds/feed_service.dart';
 import 'package:langhuan/shared/app_service.dart';
 import 'package:langhuan/src/rust/frb_generated.dart';

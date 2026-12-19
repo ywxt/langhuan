@@ -1,8 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../shared/widgets/configuration_list_card.dart';
-import '../bookshelf/widgets/chinese_conversion_picker.dart';
+import 'chinese_conversion_picker.dart';
 import 'transformer_settings.dart';
 
 String transformerLabel(AppLocalizations l, TransformerKind kind) =>

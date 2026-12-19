@@ -4,6 +4,14 @@ library;
 import '../../l10n/app_localizations.dart';
 import '../../src/rust/api/types.dart';
 
+bool isAuthRequiredError(Object? error) => switch (error) {
+  BridgeError(
+    kind: ErrorKind_ScriptExpected(reason: ScriptExpectedReason_AuthRequired()),
+  ) =>
+    true,
+  _ => false,
+};
+
 /// How an error should be presented on an error surface: a short
 /// classification acting as the title, with the detail underneath.
 class ErrorPresentation {

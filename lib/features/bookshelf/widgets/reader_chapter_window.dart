@@ -1,9 +1,8 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../domain/feed_models.dart';
 import '../../../shared/utils/app_log.dart';
-
 import '../../../src/rust/api/types.dart';
-import '../../feeds/feed_service.dart' show ChapterInfoModel;
 import 'reader_types.dart';
 
 /// Loads the paragraphs of one chapter.
@@ -45,13 +44,10 @@ class ReaderChapterWindow extends ChangeNotifier {
   ReaderChapterWindow({
     required List<ChapterInfoModel> chapters,
     required String anchorChapterId,
-    required ChapterParagraphLoader loader,
-    int maxWindowChapters = 8,
-    int cacheCap = 24,
-  }) : _chapters = List.of(chapters),
-       _loader = loader,
-       _maxWindowChapters = maxWindowChapters,
-       _cacheCap = cacheCap {
+    required this._loader,
+    this._maxWindowChapters = 8,
+    this._cacheCap = 24,
+  }) : _chapters = List.of(chapters) {
     final anchorIdx = _indexOf(anchorChapterId);
     _resetAround(anchorIdx >= 0 ? anchorIdx : 0);
   }
@@ -102,10 +98,6 @@ class ReaderChapterWindow extends ChangeNotifier {
 
   bool get hasChapterBelow => _hi < _chapters.length - 1;
 
-  /// The chapter above the window top, if any (used to pre-load).
-  String? get firstChapterAboveId =>
-      hasChapterAbove ? _chapters[_lo - 1].id : null;
-
   ChapterLoadState stateOf(String chapterId) =>
       _records[chapterId] ?? const ChapterIdle();
 
@@ -139,40 +131,31 @@ class ReaderChapterWindow extends ChangeNotifier {
 
   // ── Expansion ───────────────────────────────────────────────────────────
 
-  /// Extend the window one chapter upward and load that chapter.
-  ///
-  /// No-op at the book start, or while the current top chapter is still
-  /// loading (rapid-fire calls collapse into one expansion).
-  void expandAbove() {
-    if (!hasChapterAbove) return;
-    if (_records[_chapters[_lo].id] is ChapterLoading) return;
-    final id = _chapters[_lo - 1].id;
-    _lo--;
-    _records[id] = _cache.containsKey(id)
-        ? ChapterLoaded(_cache[id]!)
-        : const ChapterLoading();
+  void expandAbove() => _expand(above: true);
+
+  void expandBelow() => _expand(above: false);
+
+  void _expand({required bool above}) {
+    if (above ? !hasChapterAbove : !hasChapterBelow) return;
+    final edge = above ? _lo : _hi;
+    if (_records[_chapters[edge].id] is ChapterLoading) return;
+    final index = above ? --_lo : ++_hi;
+    final id = _chapters[index].id;
+    _records[id] = _initialState(id);
     _notify();
     _loadChapter(id);
   }
 
-  /// Extend the window one chapter downward and load that chapter.
-  void expandBelow() {
-    if (!hasChapterBelow) return;
-    if (_records[_chapters[_hi].id] is ChapterLoading) return;
-    final id = _chapters[_hi + 1].id;
-    _hi++;
-    _records[id] = _cache.containsKey(id)
-        ? ChapterLoaded(_cache[id]!)
-        : const ChapterLoading();
-    _notify();
-    _loadChapter(id);
+  ChapterLoadState _initialState(String id) {
+    final cached = _cache[id];
+    return cached == null ? const ChapterLoading() : ChapterLoaded(cached);
   }
 
   /// Retry a failed chapter from the source, rather than restoring stale disk data.
   void retry(String chapterId) {
-    if (!_records.containsKey(chapterId)) return;
-    if (_records[chapterId] is! ChapterLoadError) return;
-    _records[chapterId] = const ChapterLoading();
+    final failed = _records[chapterId];
+    if (failed is! ChapterLoadError) return;
+    _records[chapterId] = ChapterLoading(retryError: failed.error);
     _notify();
     _loadChapter(chapterId, forceRefresh: true);
   }
@@ -194,7 +177,7 @@ class ReaderChapterWindow extends ChangeNotifier {
     ChapterLoadState state, {
     bool reanchor = false,
   }) {
-    if (isDisposed) return;
+    if (_disposed) return;
     _inFlight.remove(chapterId);
     _loadTokens.remove(chapterId);
     if (state is ChapterLoaded) {
@@ -307,9 +290,7 @@ class ReaderChapterWindow extends ChangeNotifier {
     _records.clear();
     for (var i = _lo; i <= _hi; i++) {
       final id = _chapters[i].id;
-      _records[id] = _cache.containsKey(id)
-          ? ChapterLoaded(_cache[id]!)
-          : const ChapterLoading();
+      _records[id] = _initialState(id);
     }
     _notify();
 
@@ -348,7 +329,7 @@ class ReaderChapterWindow extends ChangeNotifier {
       final paragraphs = await Future<List<ParagraphContent>>.sync(
         () => _loader(chapterId, forceRefresh: forceRefresh),
       );
-      if (isDisposed || !identical(_loadTokens[chapterId], token)) return;
+      if (_disposed || !identical(_loadTokens[chapterId], token)) return;
       _putCache(chapterId, paragraphs);
       if (_records.containsKey(chapterId)) {
         _records[chapterId] = ChapterLoaded(paragraphs);
@@ -363,7 +344,7 @@ class ReaderChapterWindow extends ChangeNotifier {
         },
       );
     } catch (error, stackTrace) {
-      if (isDisposed || !identical(_loadTokens[chapterId], token)) return;
+      if (_disposed || !identical(_loadTokens[chapterId], token)) return;
       if (_records.containsKey(chapterId)) {
         _records[chapterId] = ChapterLoadError(error: error);
       }
@@ -405,12 +386,11 @@ class ReaderChapterWindow extends ChangeNotifier {
   }
 
   void _notify() {
-    if (isDisposed) return;
+    if (_disposed) return;
     notifyListeners();
   }
 
   bool _disposed = false;
-  bool get isDisposed => _disposed;
 
   @override
   void dispose() {

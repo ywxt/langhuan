@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:langhuan/domain/feed_models.dart';
 import 'package:langhuan/features/bookshelf/book_detail_page.dart';
 import 'package:langhuan/features/bookshelf/book_providers.dart';
 import 'package:langhuan/features/bookshelf/bookshelf_provider.dart';
@@ -8,7 +9,6 @@ import 'package:langhuan/features/bookshelf/reading_progress_provider.dart';
 import 'package:langhuan/features/bookshelf/widgets/chapter_cache_indicator.dart';
 import 'package:langhuan/features/bookshelf/widgets/reader_sheets.dart';
 import 'package:langhuan/features/feeds/feed_providers.dart';
-import 'package:langhuan/features/feeds/feed_service.dart';
 import 'package:langhuan/l10n/app_localizations.dart';
 import 'package:langhuan/rust_init.dart';
 import 'package:langhuan/shared/chapter_cache_changes.dart';
@@ -111,8 +111,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(_cached(tester, 'Chapter one'), isTrue);
       expect(_cached(tester, 'Chapter two'), isFalse);
-      expect(find.byTooltip('Cached'), findsOneWidget);
-      expect(find.byTooltip('Not cached'), findsOneWidget);
+      final tooltips = tester.widgetList<Tooltip>(
+        find.descendant(
+          of: find.byType(ChapterCacheIndicator),
+          matching: find.byType(Tooltip),
+        ),
+      );
+      expect(
+        tooltips.map((tooltip) => tooltip.message),
+        unorderedEquals(['Cached', 'Not cached']),
+      );
       expect(
         find.descendant(
           of: find.widgetWithText(ListTile, 'Chapter one'),

@@ -1,10 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-
+import 'package:langhuan/domain/feed_models.dart';
 import 'package:langhuan/features/bookshelf/widgets/reader_chapter_window.dart';
 import 'package:langhuan/features/bookshelf/widgets/reader_types.dart';
-import 'package:langhuan/features/feeds/feed_service.dart';
 import 'package:langhuan/src/rust/api/types.dart';
 
 List<ChapterInfoModel> _chapters(int count) => [

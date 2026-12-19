@@ -3,7 +3,7 @@
 //! Mocked tests serve the whole device-registration and reading flow from a
 //! local mockito server: device register (ttencrypt body), privilege
 //! activation, key registration, and the reading endpoints. The mock's
-//! `registerkey` and `reader/full` responses are encrypted with the same
+//! `registerkey` and `reader/batch_full` responses are encrypted with the same
 //! static keys the script uses (`shared_key`, the registered content key),
 //! so a green test proves the script's decryption path, its multi-step
 //! state machine, and the presence of the signing headers.
@@ -88,9 +88,10 @@ fn load_script_for_server(server: &ServerGuard) -> String {
             &format!("{base}/reading"),
         )
         .replace(
-            "https://i.snssdk.com/service/2/device_register/?tt_data=a",
-            &format!("{base}/service/2/device_register/?tt_data=a"),
+            "https://log.snssdk.com/service/2/device_register/",
+            &format!("{base}/service/2/device_register/"),
         )
+        .replace("https://api5-normal-sinfonlinea.fqnovel.com", base.as_str())
         .replace("https://api5-normal-sinfonlineb.fqnovel.com", base.as_str())
         .replace(
             "https://fanqienovel.com/api/reader/directory/detail",
@@ -104,9 +105,16 @@ fn load_script_for_server(server: &ServerGuard) -> String {
             "// @access_domain reading.snssdk.com",
             "// @access_domain 127.0.0.1",
         )
-        .replace("// @access_domain i.snssdk.com", "")
+        .replace("// @access_domain log.snssdk.com", "")
         .replace("// @access_domain fanqienovel.com", "")
-        .replace("// @access_domain api5-normal-sinfonlineb.fqnovel.com", "")
+        .replace(
+            "// @access_domain api5-normal-sinfonlinea.fqnovel.com",
+            "",
+        )
+        .replace(
+            "// @access_domain api5-normal-sinfonlineb.fqnovel.com",
+            "",
+        )
 }
 
 fn aes_cbc_encrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Vec<u8> {
@@ -156,8 +164,9 @@ fn registerkey_body(content_key: &[u8; 16], keyver: u64) -> String {
     .to_string()
 }
 
-/// The `reader/full` response body: `data.content` is
-/// `base64(iv || AES-CBC(content_key)(gzip(xhtml)))` with
+/// The `reader/batch_full` response body: `data` is the chapter list
+/// (single-chapter reads ask for one item_id), and each item's `content`
+/// is `base64(iv || AES-CBC(content_key)(gzip(xhtml)))` with
 /// `compress_status = 1`, matching how the real gateway serves chapters.
 fn chapter_body(content_key: &[u8; 16], key_version: u64) -> String {
     let xhtml = "<h1>第1章 殞命</h1><p>第一段。</p><p>第二段。</p>".as_bytes();
@@ -168,11 +177,12 @@ fn chapter_body(content_key: &[u8; 16], key_version: u64) -> String {
     iv_and_ct.extend_from_slice(&encrypted);
     json!({
         "code": 0,
-        "data": {
+        "data": [{
+            "item_id": CHAPTER_ID,
             "content": b64(&iv_and_ct),
             "key_version": key_version,
             "compress_status": 1,
-        },
+        }],
     })
     .to_string()
 }
@@ -182,6 +192,8 @@ fn device_register_json() -> String {
         "device_id": 123,
         "device_id_str": DEVICE_ID,
         "install_id_str": INSTALL_ID,
+        // 7.4.5.32 devices must carry klink_egdi into later V5 queries.
+        "klink_egdi": "mock-egdi-token",
     })
     .to_string()
 }
@@ -203,9 +215,13 @@ async fn app_flow_registers_device_signs_and_reads_chapter() {
     let mut server = mockito::Server::new_async().await;
 
     let register = server
-        .mock("POST", "/service/2/device_register/?tt_data=a")
-        .match_header("content-type", "application/octet-stream; tt-data=a")
-        .match_header("user-agent", "okhttp/4.10.0")
+        .mock("POST", "/service/2/device_register/")
+        .match_query(mockito::Matcher::Any)
+        .match_header("content-type", "application/octet-stream;tt-data=a")
+        .match_header(
+            "user-agent",
+            mockito::Matcher::Regex(r"^com\.dragon\.read/74532 \(Linux;".into()),
+        )
         .with_status(200)
         .with_body(device_register_json())
         .expect(1)
@@ -229,18 +245,29 @@ async fn app_flow_registers_device_signs_and_reads_chapter() {
     let registerkey = server
         .mock("POST", "/reading/crypt/registerkey")
         .match_query(mockito::Matcher::Any)
-        .match_header("content-encoding", "gzip")
-        .match_header("x-argus", mockito::Matcher::Regex(".+".into()))
+        .match_header("content-type", "application/json; charset=UTF-8")
+        .match_header("x-medusa", mockito::Matcher::Regex(".+".into()))
+        .match_header("x-helios", mockito::Matcher::Regex(".+".into()))
+        .match_header("x-khronos", mockito::Matcher::Regex(r"^\d+$".into()))
+        .match_header(
+            "x-ss-stub",
+            mockito::Matcher::Regex(r"^[0-9A-F]{32}$".into()),
+        )
+        .match_body(mockito::Matcher::PartialJson(json!({ "keyver": 0 })))
         .with_status(200)
         .with_body(registerkey_body(&CONTENT_KEY, KEYVER))
         .expect(1)
         .create_async()
         .await;
     let full = server
-        .mock("GET", "/reading/reader/full/v")
+        .mock("GET", "/reading/reader/batch_full/v")
         .match_query(mockito::Matcher::Any)
-        .match_header("x-argus", mockito::Matcher::Regex(".+".into()))
-        .match_header("user-agent", "com.dragon.read")
+        .match_header("x-medusa", mockito::Matcher::Regex(".+".into()))
+        .match_header("x-helios", mockito::Matcher::Regex(".+".into()))
+        .match_header(
+            "user-agent",
+            mockito::Matcher::Regex(r"^com\.dragon\.read/74532 ".into()),
+        )
         .with_status(200)
         .with_body(chapter_body(&CONTENT_KEY, KEYVER))
         .expect(1)
@@ -334,7 +361,7 @@ async fn app_flow_recovers_from_empty_response_by_reregistering() {
     // invalidated). Mockito matches the most recently created mock first,
     // so the empty-body mock shadows the real one for the first call.
     let full = server
-        .mock("GET", "/reading/reader/full/v")
+        .mock("GET", "/reading/reader/batch_full/v")
         .match_query(mockito::Matcher::Any)
         .with_status(200)
         .with_body("")
@@ -342,7 +369,7 @@ async fn app_flow_recovers_from_empty_response_by_reregistering() {
         .create_async()
         .await;
     let full_retry = server
-        .mock("GET", "/reading/reader/full/v")
+        .mock("GET", "/reading/reader/batch_full/v")
         .match_query(mockito::Matcher::Any)
         .with_status(200)
         .with_body(chapter_body(&CONTENT_KEY, KEYVER))
@@ -350,7 +377,8 @@ async fn app_flow_recovers_from_empty_response_by_reregistering() {
         .create_async()
         .await;
     let register = server
-        .mock("POST", "/service/2/device_register/?tt_data=a")
+        .mock("POST", "/service/2/device_register/")
+        .match_query(mockito::Matcher::Any)
         .with_status(200)
         .with_body(device_register_json())
         .expect(2)
@@ -398,7 +426,8 @@ async fn app_flow_rekeys_when_content_is_invalid() {
     let mut server = mockito::Server::new_async().await;
 
     let register = server
-        .mock("POST", "/service/2/device_register/?tt_data=a")
+        .mock("POST", "/service/2/device_register/")
+        .match_query(mockito::Matcher::Any)
         .with_status(200)
         .with_body(device_register_json())
         .expect(1)
@@ -435,15 +464,21 @@ async fn app_flow_rekeys_when_content_is_invalid() {
     // First chapter answer reports 'Invalid' (key registration expired on
     // the server); the retry returns content under the rotated key.
     let full_invalid = server
-        .mock("GET", "/reading/reader/full/v")
+        .mock("GET", "/reading/reader/batch_full/v")
         .match_query(mockito::Matcher::Any)
         .with_status(200)
-        .with_body(json!({ "code": 0, "data": { "content": "Invalid" } }).to_string())
+        .with_body(
+            json!({
+                "code": 0,
+                "data": [{ "item_id": CHAPTER_ID, "content": "Invalid" }],
+            })
+            .to_string(),
+        )
         .expect(1)
         .create_async()
         .await;
     let full = server
-        .mock("GET", "/reading/reader/full/v")
+        .mock("GET", "/reading/reader/batch_full/v")
         .match_query(mockito::Matcher::Any)
         .with_status(200)
         .with_body(chapter_body(&REFRESHED_CONTENT_KEY, KEYVER + 1))
@@ -581,7 +616,8 @@ async fn app_flow_paragraph_comments_and_replies() {
     // The full device bootstrap in call order: register, activate, and the
     // registerkey step that always follows activation.
     let register = server
-        .mock("POST", "/service/2/device_register/?tt_data=a")
+        .mock("POST", "/service/2/device_register/")
+        .match_query(mockito::Matcher::Any)
         .with_status(200)
         .with_body(device_register_json())
         .expect(1)
@@ -771,7 +807,8 @@ async fn app_flow_paragraphs_carry_idea_comment_counts() {
     let mut server = mockito::Server::new_async().await;
 
     let register = server
-        .mock("POST", "/service/2/device_register/?tt_data=a")
+        .mock("POST", "/service/2/device_register/")
+        .match_query(mockito::Matcher::Any)
         .with_status(200)
         .with_body(device_register_json())
         .expect(1)
@@ -794,7 +831,7 @@ async fn app_flow_paragraphs_carry_idea_comment_counts() {
         .create_async()
         .await;
     let full = server
-        .mock("GET", "/reading/reader/full/v")
+        .mock("GET", "/reading/reader/batch_full/v")
         .match_query(mockito::Matcher::Any)
         .with_status(200)
         .with_body(chapter_body(&CONTENT_KEY, KEYVER))
@@ -874,7 +911,8 @@ async fn app_flow_idea_counts_failure_is_non_fatal() {
     let mut server = mockito::Server::new_async().await;
 
     let register = server
-        .mock("POST", "/service/2/device_register/?tt_data=a")
+        .mock("POST", "/service/2/device_register/")
+        .match_query(mockito::Matcher::Any)
         .with_status(200)
         .with_body(device_register_json())
         .expect(1)
@@ -897,7 +935,7 @@ async fn app_flow_idea_counts_failure_is_non_fatal() {
         .create_async()
         .await;
     let full = server
-        .mock("GET", "/reading/reader/full/v")
+        .mock("GET", "/reading/reader/batch_full/v")
         .match_query(mockito::Matcher::Any)
         .with_status(200)
         .with_body(chapter_body(&CONTENT_KEY, KEYVER))
@@ -938,12 +976,14 @@ async fn app_flow_idea_counts_failure_is_non_fatal() {
 
 // ── Live gateway smoke ──────────────────────────────────────────────────────
 
-/// Real-gateway smoke test against reading.snssdk.com / i.snssdk.com.
+/// Real-gateway smoke test against reading.snssdk.com / log.snssdk.com /
+/// api5-normal-sinfonlinea.fqnovel.com.
 ///
 /// Ignored by default: it depends on external network, gateway availability,
 /// and the target's willingness to register a device from the caller's
-/// network. It is the only check that the x-argus/x-ladon signatures are
-/// accepted as correct (mocked tests cannot validate that).
+/// network. It is the only check that the x-argus/x-ladon (catalog, comments)
+/// and x-medusa v5 (registerkey, reader) signatures are accepted as correct
+/// (mocked tests cannot validate that).
 #[tokio::test]
 #[ignore = "hits real app gateway"]
 async fn live_gateway_smoke() {
@@ -1201,6 +1241,59 @@ async fn live_comment_model_dump() {
         );
     }
     println!("== raw commentapi response bodies ==");
+    for entry in &trace {
+        if entry.url.contains("commentapi") {
+            println!("--- {} {} -> {:?}", entry.method, entry.url, entry.status);
+            println!("{}", entry.body_preview.as_deref().unwrap_or("<none>"));
+        }
+    }
+}
+
+// TEMP-PROBE: HEAD 版腳本 + 生產設備，直接調評論（遷移後刪除）。
+#[tokio::test]
+#[ignore = "temporary probe"]
+async fn live_comment_probe_head_script() {
+    use langhuan::feed::comments::CommentsQuery;
+    use langhuan::trace::TraceRecorder;
+
+    const FEED_ID: &str = "org.eu.ywxt.langhuan.fanqie_app";
+    let home = std::env::var("HOME").expect("HOME");
+    let db_path = format!("{home}/.local/share/org.eu.ywxt.langhuan/langhuan.db");
+    let conn = tokio_rusqlite::rusqlite::Connection::open_with_flags(
+        &db_path,
+        tokio_rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .expect("open db");
+    let mut stmt = conn
+        .prepare("SELECT key, value FROM feed_storage WHERE feed_id = ?1")
+        .expect("prepare");
+    let rows: Vec<(String, String)> = stmt
+        .query_map([FEED_ID], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("query")
+        .collect::<std::result::Result<_, _>>()
+        .expect("read");
+    let storage = MemoryStorage::default();
+    for (key, value) in rows {
+        let value: Value = serde_json::from_str(&value).expect("json");
+        storage.set(FEED_ID, &key, value).expect("preload");
+    }
+    let script = std::fs::read_to_string("/tmp/opencode/fanqie-head.js").expect("head script");
+    let engine = ScriptEngine::new().with_storage(Arc::new(storage) as SharedStorageHandler);
+    let feed = engine.load_script(&script).await.expect("load failed");
+
+    let recorder = TraceRecorder::new();
+    let query = CommentsQuery {
+        book_id: "7287726057069743138".to_owned(),
+        chapter_id: "7287726575305359906".to_owned(),
+        paragraph_id: Some("0".to_owned()),
+        parent_id: None,
+    };
+    let page = recorder
+        .scope(feed.comments_page(&query, Value::Null))
+        .await
+        .expect("HEAD script comment page");
+    let (trace, _) = recorder.finish();
+    println!("HEAD 腳本評論數: {}", page.items.len());
     for entry in &trace {
         if entry.url.contains("commentapi") {
             println!("--- {} {} -> {:?}", entry.method, entry.url, entry.status);

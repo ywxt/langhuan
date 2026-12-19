@@ -1,11 +1,9 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-
+import 'package:langhuan/data/paragraph_id.dart';
 import 'package:langhuan/features/bookshelf/widgets/page_breaker.dart';
-import 'package:langhuan/features/feeds/feed_service.dart'
-    show ParagraphIdStringExt;
 import 'package:langhuan/src/rust/api/types.dart';
 
 void main() {

@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  FLUTTER_VERSION: "3.47.4"
+  FLUTTER_VERSION: "3.50.3"
   FRB_VERSION: "2.13.0"
 
 jobs:
@@ -266,7 +266,7 @@ jobs:
   windows:
     name: Windows x64
     needs: [bindings, tests]
-    # Flutter 3.47's native-assets toolchain expects the Visual Studio 2022
+    # Flutter's native-assets toolchain expects the Visual Studio 2022
     # environment. windows-2025 has moved to Visual Studio 18 and fails while
     # compiling the flutter_rust_bridge native hook.
     runs-on: windows-2022

@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:langhuan/domain/feed_models.dart';
 import 'package:langhuan/features/feeds/feed_providers.dart';
-import 'package:langhuan/features/feeds/feed_service.dart';
 import 'package:langhuan/features/feeds/search_provider.dart';
 
 import 'fake_feed_service.dart';

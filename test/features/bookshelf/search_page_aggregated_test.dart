@@ -1,17 +1,16 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:langhuan/domain/feed_models.dart';
 import 'package:langhuan/features/bookshelf/search_history_provider.dart';
 import 'package:langhuan/features/bookshelf/search_page.dart';
 import 'package:langhuan/features/feeds/feed_providers.dart';
-import 'package:langhuan/features/feeds/feed_service.dart';
 import 'package:langhuan/features/feeds/search_provider.dart';
 import 'package:langhuan/l10n/app_localizations.dart';
 import 'package:langhuan/rust_init.dart';
 import 'package:langhuan/src/rust/api/types.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const _feedA = FeedMetaItem(
   id: 'feed-a',
@@ -99,12 +98,7 @@ Widget _testApp(
     ],
     child: MaterialApp.router(
       routerConfig: router,
-      localizationsDelegates: const [
-        AppLocalizations.delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-      ],
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
     ),
   );

@@ -1,6 +1,6 @@
 import 'dart:ui' show FontFeature;
 
-import 'package:flutter/material.dart' show TextTheme, TextStyle, TextAlign;
+import 'package:material_ui/material_ui.dart' show TextTheme, TextStyle, TextAlign;
 
 /// The reading surface's text-style recipe.
 ///

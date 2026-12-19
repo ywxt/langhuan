@@ -1,12 +1,13 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/theme/app_theme.dart';
 import '../../../src/rust/api/comments.dart';
 import 'comment_cards.dart';
 import 'comments_controller.dart';
+import 'comments_footer.dart';
 
 Future<void> showCommentsPanel(
   BuildContext context,
@@ -237,7 +238,7 @@ class _CommentsPanelState extends State<CommentsPanel> {
 
     if (items.isEmpty) {
       if (controller.error != null) {
-        return Center(child: _buildError(context, controller));
+        return Center(child: CommentsFooter(controller: controller));
       }
       // The skeleton belongs only to genuinely unknown content: a load in
       // flight, or a frame whose first fetch has not completed. A
@@ -274,7 +275,7 @@ class _CommentsPanelState extends State<CommentsPanel> {
                 : const SizedBox.shrink(),
             itemBuilder: (context, index) {
               if (index == items.length) {
-                return _buildFooter(context, controller);
+                return CommentsFooter(controller: controller);
               }
               return CommentCard(
                 comment: items[index],
@@ -284,48 +285,6 @@ class _CommentsPanelState extends State<CommentsPanel> {
           ),
         ),
       ),
-    );
-  }
-
-  Widget _buildFooter(BuildContext context, CommentsController controller) {
-    final l10n = AppLocalizations.of(context);
-    if (controller.error != null) return _buildError(context, controller);
-    if (controller.loading) {
-      return const Padding(
-        padding: EdgeInsets.all(LanghuanTheme.spaceLg),
-        child: Center(child: CircularProgressIndicator()),
-      );
-    }
-    if (controller.hasMore) {
-      return Padding(
-        padding: const EdgeInsets.all(LanghuanTheme.spaceSm),
-        child: Center(
-          child: TextButton(
-            onPressed: controller.loadMore,
-            child: Text(l10n.commentsMore),
-          ),
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.all(LanghuanTheme.spaceLg),
-      child: Center(
-        child: Text(
-          l10n.commentsEnd,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildError(BuildContext context, CommentsController controller) {
-    return CommentsErrorBlock(
-      error: controller.error,
-      onRetry: controller.loadMore,
-      feedId: controller.feedId,
-      onAuthenticated: controller.refresh,
     );
   }
 }

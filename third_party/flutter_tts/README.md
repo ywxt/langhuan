@@ -20,12 +20,12 @@ generated documentation, and standalone Gradle wrapper are omitted.
 - Identify this patch as `4.2.5+langhuan.1`; prevent accidental publication.
 
 Runtime sources and platform registrations are copied from the upstream
-release without changes. The application uses Flutter 3.47.4 with
+release without changes. The application uses Flutter 3.50.3 with
 `android.builtInKotlin=true`. `android.newDsl=false` remains necessary for the
 current Flutter/plugin toolchain; it is independent of Kotlin compilation.
 The application's settings buildscript pins the Kotlin compiler/API dependency
-to 2.4.0 because AGP 9.2's default 2.2.10 is below Flutter 3.47's required
-minimum. This does not apply the external Kotlin Android plugin. Application
+to 2.4.10 to match Flutter's Gradle plugin.
+This does not apply the external Kotlin Android plugin. Application
 analysis excludes the unchanged third-party runtime sources.
 
 ## Updating

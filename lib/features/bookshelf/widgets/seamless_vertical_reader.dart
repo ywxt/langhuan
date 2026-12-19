@@ -1,17 +1,19 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show DragStartBehavior;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 
+import '../../../data/paragraph_id.dart';
+import '../../../domain/feed_models.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/theme/app_theme.dart';
 import '../../../src/rust/api/types.dart';
-import '../../feeds/feed_service.dart'
-    show ChapterInfoModel, ParagraphIdStringExt;
 import 'chapter_status_block.dart';
 import 'paragraph_view.dart';
-import 'reader_desktop_controls.dart';
 import 'reader_chapter_window.dart';
+import 'reader_desktop_controls.dart';
+import 'reader_drag_region.dart';
 import 'reader_pixel_aligned.dart';
 import 'reader_types.dart';
 
@@ -25,11 +27,13 @@ class ReaderScrollTarget {
     required this.token,
     required this.chapterId,
     this.paragraphId = '',
+    this.paragraphOffset = 0,
   });
 
   final int token;
   final String chapterId;
   final String paragraphId;
+  final double paragraphOffset;
 }
 
 /// The result of probing which paragraphs are on screen.
@@ -367,6 +371,15 @@ class SeamlessVerticalReaderState extends State<SeamlessVerticalReader> {
         alignment: 0.0,
         duration: Duration.zero,
       );
+      if (target.paragraphOffset > 0) {
+        final position = _controller!.position;
+        position.jumpTo(
+          (position.pixels + target.paragraphOffset).clamp(
+            position.minScrollExtent,
+            position.maxScrollExtent,
+          ),
+        );
+      }
       _pendingTarget = null;
       _activeTargetParagraphId = null;
       widget.onTargetSettled?.call();
@@ -742,20 +755,23 @@ class SeamlessVerticalReaderState extends State<SeamlessVerticalReader> {
               top: widget.viewportTopInset,
               bottom: widget.viewportBottomInset,
             ),
-            child: CustomScrollView(
-              controller: _controller,
-              center: _centerKey,
-              // The default 250 logical-pixel cache may not cover even one large
-              // paragraph. Lay out two viewports ahead to reduce layout work as
-              // paragraphs enter the screen during a drag.
-              scrollCacheExtent: ScrollCacheExtent.pixels(
-                MediaQuery.sizeOf(context).height * 2,
-              ),
-              slivers: _buildSlivers(
-                window,
-                chapterIds,
-                loadingIndicatorChapterId,
-                atBookEnd,
+            child: ReaderDragRegion(
+              child: CustomScrollView(
+                dragStartBehavior: DragStartBehavior.down,
+                controller: _controller,
+                center: _centerKey,
+                // The default 250 logical-pixel cache may not cover even one large
+                // paragraph. Lay out two viewports ahead to reduce layout work as
+                // paragraphs enter the screen during a drag.
+                scrollCacheExtent: ScrollCacheExtent.pixels(
+                  MediaQuery.sizeOf(context).height * 2,
+                ),
+                slivers: _buildSlivers(
+                  window,
+                  chapterIds,
+                  loadingIndicatorChapterId,
+                  atBookEnd,
+                ),
               ),
             ),
           ),
@@ -859,17 +875,38 @@ class SeamlessVerticalReaderState extends State<SeamlessVerticalReader> {
       );
     }
 
-    if (state is ChapterLoadError) {
+    final retryError = state is ChapterLoading ? state.retryError : null;
+    if (state is ChapterLoadError || retryError != null) {
+      final errorBlock = ChapterStatusBlock(
+        kind: ChapterStatusBlockKind.error,
+        chapterTitle: _chapterTitleOf(chapterId),
+        error: state is ChapterLoadError ? state.error : retryError,
+        onRetry: () => widget.window.retry(chapterId),
+      );
       return SliverToBoxAdapter(
         key: key,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 32),
-          child: ChapterStatusBlock(
-            kind: ChapterStatusBlockKind.error,
-            chapterTitle: _chapterTitleOf(chapterId),
-            error: state.error,
-            onRetry: () => widget.window.retry(chapterId),
-          ),
+          // Keep the exact height of the previous message (including
+          // wrapped text) until the retry resolves, even between chapters.
+          child: retryError == null
+              ? errorBlock
+              : Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Visibility(
+                      visible: false,
+                      maintainSize: true,
+                      maintainAnimation: true,
+                      maintainState: true,
+                      child: errorBlock,
+                    ),
+                    ChapterStatusBlock(
+                      kind: ChapterStatusBlockKind.loading,
+                      chapterTitle: _chapterTitleOf(chapterId),
+                    ),
+                  ],
+                ),
         ),
       );
     }

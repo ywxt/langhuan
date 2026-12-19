@@ -1,11 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-
+import 'package:langhuan/data/paragraph_id.dart';
+import 'package:langhuan/domain/feed_models.dart';
 import 'package:langhuan/features/bookshelf/widgets/reader_chapter_window.dart';
 import 'package:langhuan/features/bookshelf/widgets/seamless_vertical_reader.dart';
-import 'package:langhuan/features/feeds/feed_service.dart';
 import 'package:langhuan/l10n/app_localizations.dart';
 import 'package:langhuan/src/rust/api/types.dart';
 
@@ -177,6 +177,62 @@ void main() {
     expect(rect.bottom, greaterThan(0));
     expect(tester.takeException(), isNull);
   });
+  testWidgets(
+    'vertical drag includes initial movement and reverses immediately',
+    (tester) async {
+      final window = ReaderChapterWindow(
+        chapters: _chapters(4),
+        anchorChapterId: 'c1',
+        loader: _loader,
+      );
+      addTearDown(window.dispose);
+      await tester.pumpWidget(_host(window: window));
+      await _pumpLoaded(tester);
+
+      final paragraph = find.text('c1 paragraph 5');
+      final top = tester.getTopLeft(paragraph).dy;
+      const down = Offset(300, 400);
+      final gesture = await tester.startGesture(down);
+      await gesture.moveBy(const Offset(0, -5));
+      await tester.pump();
+      expect(_scrollable(tester).position.pixels, 0);
+      for (final dy in [10.0, 60.0, 120.0, 100.0]) {
+        await gesture.moveTo(down - Offset(0, dy));
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(_scrollable(tester).position.pixels, closeTo(dy, 0.01));
+        expect(top - tester.getTopLeft(paragraph).dy, closeTo(dy, 0.01));
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets('touching the text stops vertical momentum', (tester) async {
+    final window = ReaderChapterWindow(
+      chapters: _chapters(4),
+      anchorChapterId: 'c1',
+      loader: _loader,
+    );
+    addTearDown(window.dispose);
+    await tester.pumpWidget(_host(window: window));
+    await _pumpLoaded(tester);
+    await tester.fling(
+      find.byType(CustomScrollView),
+      const Offset(0, -300),
+      2000,
+    );
+    await tester.pump();
+    final release = _scrollable(tester).position.pixels;
+    await tester.pump(const Duration(milliseconds: 100));
+    final contact = _scrollable(tester).position.pixels;
+    expect(contact, greaterThan(release));
+    final gesture = await tester.startGesture(const Offset(300, 400));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_scrollable(tester).position.pixels, contact);
+    await gesture.up();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('held drag preserves small movements in both directions', (
     tester,
   ) async {

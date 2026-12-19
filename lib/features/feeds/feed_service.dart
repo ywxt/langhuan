@@ -1,459 +1,24 @@
-import 'dart:convert';
-
-import 'package:flutter/foundation.dart';
-
+import '../../data/paragraph_id.dart';
+import '../../data/reader_source.dart';
+import '../../domain/feed_models.dart';
 import '../../shared/chapter_cache_changes.dart';
-import '../../src/rust/api/cache.dart' as rust_cache;
-import '../../src/rust/api/comments.dart' as rust_comments;
 import '../../src/rust/api/auth.dart' as rust_auth;
 import '../../src/rust/api/bookmark.dart' as rust_bookmark;
 import '../../src/rust/api/bookshelf.dart' as rust_bookshelf;
+import '../../src/rust/api/cache.dart' as rust_cache;
+import '../../src/rust/api/comments.dart' as rust_comments;
 import '../../src/rust/api/feed_stream.dart' as rust_stream;
 import '../../src/rust/api/reading_progress.dart' as rust_progress;
 import '../../src/rust/api/registry.dart' as rust_registry;
 import '../../src/rust/api/transfer.dart' as rust_transfer;
-import '../../src/rust/api/webview.dart' as rust_webview;
 import '../../src/rust/api/types.dart';
-import '../bookshelf/bookshelf_operation.dart';
+import '../../src/rust/api/webview.dart' as rust_webview;
+import 'feed_mappers.dart';
+import 'feed_preview_model.dart';
 import 'pull_stream.dart';
 
-// ---------------------------------------------------------------------------
-// ParagraphId ↔ String helpers (synchronous, no FFI round-trip)
-// ---------------------------------------------------------------------------
-
-extension ParagraphIdStringExt on ParagraphId {
-  String? get sourceId => switch (original) {
-    OriginalParagraphId_Source(:final field0) => field0,
-    _ => null,
-  };
-
-  String toStringValue() => jsonEncode({
-    'original': switch (original) {
-      OriginalParagraphId_Source(:final field0) => {
-        'kind': 'source',
-        'value': field0,
-      },
-      OriginalParagraphId_Generated(:final field0) => {
-        'kind': 'generated',
-        'value': field0,
-      },
-    },
-    'path': path.map((p) => p.index).toList(),
-  });
-}
-
-ParagraphId? paragraphIdFromString(String value) {
-  try {
-    final map = jsonDecode(value) as Map<String, dynamic>;
-    final raw = map['original'] as Map<String, dynamic>;
-    final original = switch (raw['kind']) {
-      'source' => OriginalParagraphId.source(raw['value'] as String),
-      'generated' => OriginalParagraphId.generated(raw['value'] as int),
-      _ => throw const FormatException('unknown paragraph identity'),
-    };
-    return ParagraphId(
-      original: original,
-      path: (map['path'] as List)
-          .map((i) => ParagraphPathIndex(index: i as int))
-          .toList(),
-    );
-  } catch (_) {
-    return null;
-  }
-}
-
-bool sameOriginalParagraph(String left, String right) {
-  if (left == right) return true;
-  final a = paragraphIdFromString(left)?.original;
-  final b = paragraphIdFromString(right)?.original;
-  return a != null && b != null && a == b;
-}
-
-// ---------------------------------------------------------------------------
-// UI domain models and bridge mappings
-// ---------------------------------------------------------------------------
-
-@immutable
-class SearchResultModel {
-  const SearchResultModel({
-    required this.id,
-    required this.title,
-    required this.author,
-    this.coverUrl,
-    this.description,
-  });
-
-  final String id;
-  final String title;
-  final String author;
-  final String? coverUrl;
-  final String? description;
-
-  factory SearchResultModel.fromRust(SearchResultItem item) =>
-      SearchResultModel(
-        id: item.id,
-        title: item.title,
-        author: item.author,
-        coverUrl: item.coverUrl,
-        description: item.description,
-      );
-}
-
-/// One event of an aggregated (all-feeds) search, flattened for the UI:
-/// either [item] from [feedId], or that source's terminal [error].
-@immutable
-class AggregatedSearchEventModel {
-  const AggregatedSearchEventModel({
-    required this.feedId,
-    required this.feedName,
-    this.item,
-    this.error,
-  });
-
-  final String feedId;
-  final String feedName;
-  final SearchResultModel? item;
-  final String? error;
-
-  factory AggregatedSearchEventModel.fromRust(AggregatedSearchEvent event) =>
-      switch (event) {
-        AggregatedSearchEvent_Item(
-          :final feedId,
-          :final feedName,
-          :final item,
-        ) =>
-          AggregatedSearchEventModel(
-            feedId: feedId,
-            feedName: feedName,
-            item: SearchResultModel.fromRust(item),
-          ),
-        AggregatedSearchEvent_FeedError(
-          :final feedId,
-          :final feedName,
-          :final error,
-        ) =>
-          AggregatedSearchEventModel(
-            feedId: feedId,
-            feedName: feedName,
-            error: error,
-          ),
-      };
-}
-
-@immutable
-class ChapterInfoModel {
-  const ChapterInfoModel({required this.id, required this.title});
-
-  final String id;
-  final String title;
-
-  factory ChapterInfoModel.fromRust(ChapterItem item) =>
-      ChapterInfoModel(id: item.id, title: item.title);
-}
-
-@immutable
-class BookInfoModel {
-  const BookInfoModel({
-    required this.id,
-    required this.title,
-    required this.author,
-    this.coverUrl,
-    this.description,
-  });
-
-  final String id;
-  final String title;
-  final String author;
-  final String? coverUrl;
-  final String? description;
-
-  factory BookInfoModel.fromRust(BookInfo info) => BookInfoModel(
-    id: info.id,
-    title: info.title,
-    author: info.author,
-    coverUrl: info.coverUrl,
-    description: info.description,
-  );
-}
-
-@immutable
-class FeedPreviewModel {
-  const FeedPreviewModel({
-    required this.requestId,
-    required this.id,
-    required this.name,
-    required this.version,
-    required this.baseUrl,
-    required this.accessDomains,
-    required this.versionChange,
-    required this.script,
-    this.author,
-    this.description,
-    this.currentVersion,
-    this.contentMatchesInstalled = false,
-  });
-
-  final String requestId;
-  final String id;
-  final String name;
-  final String version;
-  final String? author;
-  final String? description;
-  final String baseUrl;
-  final List<String> accessDomains;
-  final String? currentVersion;
-  final bool contentMatchesInstalled;
-
-  /// How [version] relates to the installed [currentVersion].
-  final VersionChange versionChange;
-
-  /// The full script text this preview would install — surfaced by the
-  /// pre-install audit viewer.
-  final String script;
-}
-
-@immutable
-class BookshelfItemModel {
-  const BookshelfItemModel({
-    required this.feedId,
-    required this.sourceBookId,
-    required this.title,
-    required this.author,
-    required this.addedAtUnixMs,
-    this.feedEnabled = true,
-    this.coverUrl,
-    this.description,
-    this.progressCurrentChapter,
-    this.progressTotalChapters,
-    this.progressChapterTitle,
-    this.progressCurrentParagraph,
-    this.progressTotalParagraphs,
-  });
-
-  final String feedId;
-  final String sourceBookId;
-  final String title;
-  final String author;
-  final int addedAtUnixMs;
-  final bool feedEnabled;
-  final String? coverUrl;
-  final String? description;
-  final int? progressCurrentChapter;
-  final int? progressTotalChapters;
-  final String? progressChapterTitle;
-  final int? progressCurrentParagraph;
-  final int? progressTotalParagraphs;
-
-  /// A copy with the feed's enabled flag replaced.
-  ///
-  /// Used to keep shelved books in sync when their feed is paused or
-  /// resumed without re-fetching the whole shelf.
-  BookshelfItemModel withFeedEnabled(bool value) => BookshelfItemModel(
-    feedId: feedId,
-    sourceBookId: sourceBookId,
-    title: title,
-    author: author,
-    addedAtUnixMs: addedAtUnixMs,
-    feedEnabled: value,
-    coverUrl: coverUrl,
-    description: description,
-    progressCurrentChapter: progressCurrentChapter,
-    progressTotalChapters: progressTotalChapters,
-    progressChapterTitle: progressChapterTitle,
-    progressCurrentParagraph: progressCurrentParagraph,
-    progressTotalParagraphs: progressTotalParagraphs,
-  );
-
-  double? get progressFraction {
-    final current = progressCurrentChapter;
-    final total = progressTotalChapters;
-    if (current == null || total == null || total <= 0) return null;
-    final currentParagraph = progressCurrentParagraph;
-    final totalParagraphs = progressTotalParagraphs;
-    if (currentParagraph != null &&
-        totalParagraphs != null &&
-        totalParagraphs > 0) {
-      final chapterPart = (currentParagraph / totalParagraphs).clamp(0.0, 1.0);
-      return ((current - 1 + chapterPart) / total).clamp(0.0, 1.0);
-    }
-    return (current / total).clamp(0.0, 1.0);
-  }
-
-  String get stableId => '$feedId:$sourceBookId';
-
-  /// Chapter title of the last read position, when cached and non-blank.
-  String? get progressChapterTitleOrNull {
-    final title = progressChapterTitle?.trim();
-    return (title == null || title.isEmpty) ? null : title;
-  }
-
-  factory BookshelfItemModel.fromRust(BookshelfListItem item) =>
-      BookshelfItemModel(
-        feedId: item.feedId,
-        sourceBookId: item.sourceBookId,
-        title: item.title,
-        author: item.author,
-        addedAtUnixMs: item.addedAtUnixMs,
-        feedEnabled: item.feedEnabled,
-        coverUrl: item.coverUrl,
-        description: item.descriptionSnapshot,
-        progressCurrentChapter: item.progressCurrentChapter,
-        progressTotalChapters: item.progressTotalChapters,
-        progressChapterTitle: item.progressChapterTitle,
-        progressCurrentParagraph: item.progressCurrentParagraph,
-        progressTotalParagraphs: item.progressTotalParagraphs,
-      );
-}
-
-@immutable
-class BookshelfUpdateModel {
-  const BookshelfUpdateModel({
-    required this.feedId,
-    required this.sourceBookId,
-    required this.newChapters,
-    this.error,
-  });
-
-  final String feedId;
-  final String sourceBookId;
-  final int newChapters;
-
-  /// Non-null when this book's check failed (dead source, network, auth).
-  final String? error;
-
-  factory BookshelfUpdateModel.fromRust(BookshelfUpdateItem item) =>
-      BookshelfUpdateModel(
-        feedId: item.feedId,
-        sourceBookId: item.sourceBookId,
-        newChapters: item.newChapters,
-        error: item.error,
-      );
-}
-
-@immutable
-class ReadingProgressModel {
-  const ReadingProgressModel({
-    required this.feedId,
-    required this.bookId,
-    required this.chapterId,
-    required this.paragraphId,
-    this.paragraphCharOffset = 0,
-    required this.updatedAtMs,
-  });
-
-  final String feedId;
-  final String bookId;
-  final String chapterId;
-  final String paragraphId;
-
-  /// Character offset of the page-leading character within the paragraph
-  /// (horizontal mode). Lets restore land on the exact page when a paragraph
-  /// spans two pages; 0 means the paragraph's start.
-  final int paragraphCharOffset;
-
-  final int updatedAtMs;
-
-  factory ReadingProgressModel.fromRust(ReadingProgressItem item) =>
-      ReadingProgressModel(
-        feedId: item.feedId,
-        bookId: item.bookId,
-        chapterId: item.chapterId,
-        paragraphId: item.paragraphId?.toStringValue() ?? '',
-        paragraphCharOffset: item.paragraphCharOffset,
-        updatedAtMs: item.updatedAtMs,
-      );
-}
-
-@immutable
-class BookmarkModel {
-  const BookmarkModel({
-    required this.id,
-    required this.feedId,
-    required this.bookId,
-    required this.chapterId,
-    required this.paragraphId,
-    required this.paragraphName,
-    required this.paragraphPreview,
-    required this.label,
-    required this.createdAtMs,
-  });
-
-  final String id;
-  final String feedId;
-  final String bookId;
-  final String chapterId;
-  final String paragraphId;
-  final String paragraphName;
-  final String paragraphPreview;
-  final String label;
-  final int createdAtMs;
-
-  factory BookmarkModel.fromRust(BookmarkItem item) => BookmarkModel(
-    id: item.id,
-    feedId: item.feedId,
-    bookId: item.bookId,
-    chapterId: item.chapterId,
-    paragraphId: item.paragraphId?.toStringValue() ?? '',
-    paragraphName: item.paragraphName,
-    paragraphPreview: item.paragraphPreview,
-    label: item.label,
-    createdAtMs: item.createdAtMs,
-  );
-}
-
-enum FeedAuthStatusModel { loggedIn, loggedOut, expired, unsupported }
-
-/// A verification page a feed requested interactively (reducer `webview`
-/// step). The Rust side parks the originating operation until the prompt
-/// is answered.
-@immutable
-class WebviewPromptModel {
-  const WebviewPromptModel({
-    required this.requestId,
-    required this.feedId,
-    required this.feedName,
-    required this.url,
-    required this.userAgent,
-    this.title,
-  });
-
-  final int requestId;
-  final String feedId;
-  final String feedName;
-  final String url;
-  final String userAgent;
-  final String? title;
-
-  factory WebviewPromptModel.fromRust(WebviewPrompt prompt) =>
-      WebviewPromptModel(
-        requestId: prompt.requestId,
-        feedId: prompt.feedId,
-        feedName: prompt.feedName,
-        url: prompt.url,
-        userAgent: prompt.userAgent,
-        title: prompt.title,
-      );
-}
-
-@immutable
-class FeedAuthEntryModel {
-  const FeedAuthEntryModel({
-    required this.url,
-    required this.userAgent,
-    this.title,
-  });
-
-  final String url;
-  final String userAgent;
-  final String? title;
-}
-
-// ---------------------------------------------------------------------------
-// FeedService
-// ---------------------------------------------------------------------------
-
 /// Wraps FRB-generated Rust API calls into a convenient service layer.
-class FeedService {
+class FeedService implements ReaderSource {
   FeedService._();
 
   static final FeedService instance = FeedService._();
@@ -471,9 +36,7 @@ class FeedService {
       () => rust_stream.openSearchStream(feedId: feedId, keyword: keyword),
       (stream) => stream.nextBatch(),
       (stream) => stream.cancel(),
-    ).map(
-      (items) => items.map(SearchResultModel.fromRust).toList(growable: false),
-    );
+    ).map((items) => items.map(searchResultFromRust).toList(growable: false));
   }
 
   /// Search every installed feed concurrently. Each event carries its
@@ -487,9 +50,8 @@ class FeedService {
       (stream) => stream.nextBatch(),
       (stream) => stream.cancel(),
     ).map(
-      (events) => events
-          .map(AggregatedSearchEventModel.fromRust)
-          .toList(growable: false),
+      (events) =>
+          events.map(aggregatedSearchEventFromRust).toList(growable: false),
     );
   }
 
@@ -497,6 +59,7 @@ class FeedService {
   // Chapters
   // -------------------------------------------------------------------------
 
+  @override
   Future<List<ChapterInfoModel>> chapters({
     required String feedId,
     required String bookId,
@@ -507,7 +70,7 @@ class FeedService {
       bookId: bookId,
       forceRefresh: forceRefresh,
     );
-    return items.map(ChapterInfoModel.fromRust).toList(growable: false);
+    return items.map(chapterInfoFromRust).toList(growable: false);
   }
 
   // -------------------------------------------------------------------------
@@ -524,7 +87,7 @@ class FeedService {
       bookId: bookId,
       forceRefresh: forceRefresh,
     );
-    return BookInfoModel.fromRust(info);
+    return bookInfoFromRust(info);
   }
 
   // -------------------------------------------------------------------------
@@ -550,6 +113,7 @@ class FeedService {
     cursorJson: cursorJson,
   );
 
+  @override
   Future<rust_comments.CommentRequest> openCommentsPage({
     required String feedId,
     required String bookId,
@@ -571,6 +135,7 @@ class FeedService {
     required String bookId,
   }) => rust_cache.cachedChapterIds(feedId: feedId, bookId: bookId);
 
+  @override
   Future<List<ParagraphContent>> paragraphs({
     required String feedId,
     required String bookId,
@@ -638,9 +203,7 @@ class FeedService {
 
   Future<List<BookshelfItemModel>> listBookshelf() async {
     final items = await rust_bookshelf.bookshelfList();
-    final result = items
-        .map(BookshelfItemModel.fromRust)
-        .toList(growable: false);
+    final result = items.map(bookshelfItemFromRust).toList(growable: false);
     result.sort((a, b) => b.addedAtUnixMs.compareTo(a.addedAtUnixMs));
     return result;
   }
@@ -652,7 +215,7 @@ class FeedService {
       rust_bookshelf.openBookshelfUpdatesStream,
       (stream) => stream.next(),
       (stream) => stream.cancel(),
-    ).map(BookshelfUpdateModel.fromRust);
+    ).map(bookshelfUpdateFromRust);
   }
 
   /// Record the chapter count the user has just seen, clearing the book's
@@ -678,6 +241,7 @@ class FeedService {
   // Reading progress
   // -------------------------------------------------------------------------
 
+  @override
   Future<ReadingProgressModel?> getReadingProgress({
     required String feedId,
     required String bookId,
@@ -686,9 +250,10 @@ class FeedService {
       feedId: feedId,
       bookId: bookId,
     );
-    return item != null ? ReadingProgressModel.fromRust(item) : null;
+    return item != null ? readingProgressFromRust(item) : null;
   }
 
+  @override
   Future<void> setReadingProgress({
     required String feedId,
     required String bookId,
@@ -719,7 +284,7 @@ class FeedService {
       feedId: feedId,
       bookId: bookId,
     );
-    final result = items.map(BookmarkModel.fromRust).toList(growable: false);
+    final result = items.map(bookmarkFromRust).toList(growable: false);
     result.sort((a, b) => b.createdAtMs.compareTo(a.createdAtMs));
     return result;
   }
@@ -742,7 +307,7 @@ class FeedService {
       paragraphPreview: paragraphPreview,
       label: label,
     );
-    return BookmarkModel.fromRust(item);
+    return bookmarkFromRust(item);
   }
 
   Future<bool> removeBookmark({required String id}) {

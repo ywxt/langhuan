@@ -1,9 +1,9 @@
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../../../data/paragraph_id.dart';
 import '../../../src/rust/api/types.dart';
-import '../../feeds/feed_service.dart' show ParagraphIdStringExt;
 import 'comment_badge.dart';
 import 'reader_text_indent.dart';
 import 'reader_typography.dart';
@@ -71,7 +71,6 @@ class PageContent {
   /// their natural trailing space instead, since their break is deliberate.
   final double extraGap;
 
-  int get firstParagraphIndex => items.isEmpty ? 0 : items.first.paragraphIndex;
   String get firstParagraphId => items.isEmpty ? '' : items.first.paragraphId;
 
   /// Character offset of the page-leading character within its paragraph
@@ -563,12 +562,11 @@ class PageBreaker {
 class PaginationJob {
   PaginationJob({
     required PageBreaker breaker,
-    required List<ParagraphContent> items,
+    required this._items,
     this.chapterId = '',
     Map<String, Size> commentBadgeSizes = const {},
     Size? Function(String paragraphId)? commentBadgeSizeOf,
   }) : _breaker = breaker,
-       _items = items,
        _badgeSizeOf = commentBadgeSizeOf ?? ((id) => commentBadgeSizes[id]) {
     final height = breaker.pageSize.height - 4.0;
     if (breaker.pageSize.width <= 0 || height <= 0) {

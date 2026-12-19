@@ -1,8 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../domain/feed_models.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/theme/app_theme.dart';
 import '../../../shared/utils/errors.dart';
@@ -12,7 +13,6 @@ import '../../../src/rust/api/types.dart';
 import '../../bookshelf/bookshelf_provider.dart';
 import '../add_feed_provider.dart';
 import '../feed_providers.dart';
-import '../feed_service.dart';
 import 'add_feed_dialog.dart';
 import 'feed_visuals.dart';
 

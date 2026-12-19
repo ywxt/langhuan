@@ -1,21 +1,15 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../domain/feed_models.dart';
 import '../../rust_init.dart';
 import '../../src/rust/api/types.dart';
 import '../feeds/feed_providers.dart';
-import '../feeds/feed_service.dart';
-import 'bookshelf_operation.dart';
 
 // ---------------------------------------------------------------------------
 // Error types (for i18n)
 // ---------------------------------------------------------------------------
 
-enum BookshelfErrorType {
-  appDataDirectoryNotReady,
-  addFailed,
-  removeFailed,
-  loadFailed,
-}
+enum BookshelfErrorType { appDataDirectoryNotReady, loadFailed }
 
 class BookshelfError implements Exception {
   const BookshelfError(this.type, {this.originalError});

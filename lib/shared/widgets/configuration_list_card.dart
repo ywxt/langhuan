@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Summary row for configured sources and transforms. Editing belongs in the
 /// detail sheet; the leading widget may supply a list's reorder handle.

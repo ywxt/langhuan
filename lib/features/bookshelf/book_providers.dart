@@ -2,9 +2,8 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../src/rust/api/types.dart';
+import '../../domain/feed_models.dart';
 import '../feeds/feed_providers.dart';
-import '../feeds/feed_service.dart';
 import 'bookshelf_provider.dart';
 
 // ---------------------------------------------------------------------------
@@ -172,102 +171,6 @@ class BookInfoNotifier extends Notifier<BookInfoState> {
 }
 
 // ---------------------------------------------------------------------------
-// Chapter content state
-// ---------------------------------------------------------------------------
-
-class ChapterContentState {
-  const ChapterContentState({
-    this.feedId = '',
-    this.bookId = '',
-    this.chapterId = '',
-    this.items = const [],
-    this.isLoading = false,
-    this.error,
-  });
-
-  final String feedId;
-  final String bookId;
-  final String chapterId;
-  final List<ParagraphContent> items;
-  final bool isLoading;
-  final Object? error;
-
-  bool get hasError => error != null;
-  List<String> get allParagraphs => items
-      .whereType<ParagraphContent_Text>()
-      .map((p) => p.content)
-      .toList(growable: false);
-
-  ChapterContentState copyWith({
-    String? feedId,
-    String? bookId,
-    String? chapterId,
-    List<ParagraphContent>? items,
-    bool? isLoading,
-    Object? Function()? error,
-  }) {
-    return ChapterContentState(
-      feedId: feedId ?? this.feedId,
-      bookId: bookId ?? this.bookId,
-      chapterId: chapterId ?? this.chapterId,
-      items: items ?? this.items,
-      isLoading: isLoading ?? this.isLoading,
-      error: error != null ? error() : this.error,
-    );
-  }
-}
-
-class ChapterContentNotifier extends Notifier<ChapterContentState> {
-  int _runToken = 0;
-
-  @override
-  ChapterContentState build() => const ChapterContentState();
-
-  Future<void> load({
-    required String feedId,
-    required String bookId,
-    required String chapterId,
-  }) async {
-    final runToken = ++_runToken;
-
-    state = ChapterContentState(
-      feedId: feedId,
-      bookId: bookId,
-      chapterId: chapterId,
-      isLoading: true,
-    );
-
-    try {
-      final items = await ref
-          .read(feedServiceProvider)
-          .paragraphs(feedId: feedId, bookId: bookId, chapterId: chapterId);
-      if (runToken != _runToken) return;
-
-      state = state.copyWith(items: items, isLoading: false);
-    } catch (err) {
-      if (runToken == _runToken) {
-        state = state.copyWith(isLoading: false, error: () => err);
-      }
-    }
-  }
-
-  Future<void> cancel() async => _runToken++;
-
-  Future<void> retry() async {
-    if (state.feedId.isEmpty ||
-        state.bookId.isEmpty ||
-        state.chapterId.isEmpty) {
-      return;
-    }
-    await load(
-      feedId: state.feedId,
-      bookId: state.bookId,
-      chapterId: state.chapterId,
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Providers
 // ---------------------------------------------------------------------------
 
@@ -278,8 +181,3 @@ final chaptersProvider = NotifierProvider<ChaptersNotifier, ChaptersState>(
 final bookInfoProvider = NotifierProvider<BookInfoNotifier, BookInfoState>(
   BookInfoNotifier.new,
 );
-
-final chapterContentProvider =
-    NotifierProvider<ChapterContentNotifier, ChapterContentState>(
-      ChapterContentNotifier.new,
-    );

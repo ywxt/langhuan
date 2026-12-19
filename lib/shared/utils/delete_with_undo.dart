@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Shows an undo snackbar and waits for the user to tap "Undo" or for the
 /// [duration] to expire.

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Label at the left end, current value at the right end — the app-wide
 /// setting-row layout (ui-design-spec §4.5).

@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../domain/feed_models.dart';
 import '../feeds/feed_providers.dart';
-import '../feeds/feed_service.dart';
 
 class ReadingProgressState {
   const ReadingProgressState({
@@ -148,18 +148,6 @@ class ReadingProgressNotifier extends Notifier<ReadingProgressState> {
       activeParagraphOffset: paragraphOffset,
       activeParagraphCharOffset: paragraphCharOffset,
     );
-  }
-
-  void setActiveParagraph(String paragraphId) {
-    state = state.copyWith(activeParagraphId: paragraphId);
-  }
-
-  void setActiveOffset(double offset) {
-    state = state.copyWith(activeParagraphOffset: offset);
-  }
-
-  void setActiveCharOffset(int charOffset) {
-    state = state.copyWith(activeParagraphCharOffset: charOffset);
   }
 
   Future<void> saveActive({int? updatedAtMs}) async {

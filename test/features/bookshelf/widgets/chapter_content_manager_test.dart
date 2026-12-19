@@ -1,20 +1,20 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:flutter_test/flutter_test.dart';
+import 'dart:async';
 
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:langhuan/data/paragraph_id.dart';
+import 'package:langhuan/domain/feed_models.dart';
+import 'package:langhuan/domain/reader_position.dart';
 import 'package:langhuan/features/bookshelf/comments/chapter_end_comments.dart';
-import 'package:langhuan/features/bookshelf/reader_settings_provider.dart'
-    show ReaderPageMode;
 import 'package:langhuan/features/bookshelf/widgets/chapter_content_manager.dart';
 import 'package:langhuan/features/bookshelf/widgets/comment_badge.dart';
 import 'package:langhuan/features/bookshelf/widgets/horizontal_reader_view.dart'
     show ReaderSlotLoading;
 import 'package:langhuan/features/bookshelf/widgets/reader_controller.dart';
 import 'package:langhuan/features/bookshelf/widgets/reader_types.dart';
-import 'package:langhuan/features/feeds/feed_service.dart';
+import 'package:langhuan/l10n/app_localizations.dart';
 import 'package:langhuan/src/rust/api/comments.dart';
 import 'package:langhuan/src/rust/api/types.dart';
-import 'package:langhuan/l10n/app_localizations.dart';
 
 import '../../feeds/fake_feed_service.dart';
 
@@ -71,14 +71,19 @@ void main() {
   Future<ReaderController> pumpManager(
     WidgetTester tester, {
     required FakeFeedService service,
+    List<ChapterInfoModel> bookChapters = chapters,
     ReaderPageMode pageMode = ReaderPageMode.horizontal,
     String transformerRevision = '',
     ChapterLoadState? initialChapterState,
+    String? initialParagraph,
     List<ReaderPosition>? positions,
     Future<void> Function()? onRefreshBook,
     void Function(String, ParagraphContent)? onParagraphComments,
   }) async {
     final controller = ReaderController();
+    if (initialParagraph != null) {
+      controller.jumpTo(chapterId: "c1", paragraphId: initialParagraph);
+    }
     if (initialChapterState != null) {
       controller.updateChapter('c1', initialChapterState);
     }
@@ -87,19 +92,14 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
-        localizationsDelegates: const [
-          AppLocalizations.delegate,
-          GlobalMaterialLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
-          GlobalCupertinoLocalizations.delegate,
-        ],
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ChapterContentManager(
             feedService: service,
             feedId: 'f1',
             bookId: 'b1',
-            chapters: chapters,
+            chapters: bookChapters,
             controller: controller,
             pageMode: pageMode,
             onToggleControls: () {},
@@ -202,7 +202,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(reader.isParagraphVisible!('c2', second), isTrue);
       reader.cancelPendingNavigation();
-      expect(reader.pendingChapterId, isNull);
+      expect(reader.pendingJump?.chapterId, isNull);
       await tester.pumpWidget(const SizedBox());
       expect(reader.isParagraphVisible, isNull);
       expect(reader.onCancelPendingNavigation, isNull);
@@ -492,6 +492,177 @@ void main() {
       ),
   ];
 
+  testWidgets('two failed chapters do not block the third', (tester) async {
+    final calls = <String>[];
+    await pumpManager(
+      tester,
+      bookChapters: const [
+        ...chapters,
+        ChapterInfoModel(id: 'c3', title: 'Three'),
+        ChapterInfoModel(id: 'c4', title: 'Four'),
+      ],
+      service: FakeFeedService(
+        paragraphsHandler: (f, b, c, {forceRefresh = false}) async {
+          calls.add(c);
+          if (c != 'c3') throw StateError('failed $c');
+          return pagedBodyOf(c);
+        },
+      ),
+    );
+    expect(calls, ['c1', 'c2']);
+    for (var i = 0; i < 2; i++) {
+      await tester.tapAt(const Offset(740, 300));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('c3 paragraph 0').hitTestable(), findsOneWidget);
+    expect(calls.where((id) => id == 'c3'), hasLength(1));
+  });
+
+  for (final mode in ReaderPageMode.values) {
+    testWidgets('retry honours a saved paragraph on first load in $mode', (
+      tester,
+    ) async {
+      final id = pagedBodyOf('c1')[35].id.toStringValue();
+      final controller = await pumpManager(
+        tester,
+        pageMode: mode,
+        initialParagraph: id,
+        service: FakeFeedService(
+          paragraphsHandler: (f, b, c, {forceRefresh = false}) async {
+            if (c == 'c1' && !forceRefresh) throw StateError('offline');
+            return pagedBodyOf(c);
+          },
+        ),
+      );
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(controller.isParagraphVisible!('c1', id), isTrue);
+    });
+  }
+
+  for (final mode in ReaderPageMode.values) {
+    testWidgets(
+      'retry restores the paragraph after a failed refresh in $mode',
+      (tester) async {
+        final positions = <ReaderPosition>[];
+        final controller = await pumpManager(
+          tester,
+          pageMode: mode,
+          positions: positions,
+          service: FakeFeedService(
+            paragraphsHandler: (f, b, c, {forceRefresh = false}) async =>
+                pagedBodyOf(c),
+          ),
+        );
+        final id = pagedBodyOf('c1')[35].id.toStringValue();
+        controller.jumpTo(chapterId: 'c1', paragraphId: id);
+        await tester.pumpAndSettle();
+        expect(controller.isParagraphVisible!('c1', id), isTrue);
+        controller.updateChapter(
+          'c1',
+          ChapterLoadError(error: StateError('failure')),
+        );
+        await tester.pumpAndSettle();
+        expect(positions.last.isPlaceholder, isTrue);
+        await tester.tap(find.text('Retry'));
+        await tester.pumpAndSettle();
+        expect(controller.isParagraphVisible!('c1', id), isTrue);
+        expect(positions.last.isPlaceholder, isFalse);
+        expect(positions.last.paragraphId, id);
+      },
+    );
+  }
+
+  testWidgets('retrying a previous chapter lands on its last text page', (
+    tester,
+  ) async {
+    final positions = <ReaderPosition>[];
+    final controller = await pumpManager(
+      tester,
+      positions: positions,
+      service: FakeFeedService(
+        paragraphsHandler: (f, b, c, {forceRefresh = false}) async {
+          if (c == 'c1' && !forceRefresh) throw StateError('failure');
+          return pagedBodyOf(c);
+        },
+      ),
+    );
+    controller.jumpTo(chapterId: 'c2');
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(50, 300));
+    await tester.pumpAndSettle();
+    expect(positions.last.isPlaceholder, isTrue);
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(
+      controller.isParagraphVisible!(
+        'c1',
+        pagedBodyOf('c1').last.id.toStringValue(),
+      ),
+      isTrue,
+    );
+    expect(positions.last.paragraphId, isNotEmpty);
+    expect(positions.last.isPlaceholder, isFalse);
+  });
+
+  testWidgets('snap back reveals an error received during a drag', (
+    tester,
+  ) async {
+    final controller = await pumpManager(tester, service: service(calls: []));
+    final drag = await tester.startGesture(const Offset(400, 300));
+    await drag.moveBy(const Offset(-70, 0));
+    await tester.pump();
+    controller.updateChapter(
+      'c1',
+      ChapterLoadError(error: StateError('failed')),
+    );
+    await tester.pump();
+    await drag.cancel();
+    await tester.pumpAndSettle();
+    expect(find.text('Retry').hitTestable(), findsOneWidget);
+    expect(find.text('Body one.'), findsNothing);
+  });
+
+  testWidgets('vertical retry keeps the next chapter in place while waiting', (
+    tester,
+  ) async {
+    final gate = Completer<List<ParagraphContent>>();
+    await pumpManager(
+      tester,
+      pageMode: ReaderPageMode.vertical,
+      bookChapters: const [
+        ...chapters,
+        ChapterInfoModel(id: 'c3', title: 'Three'),
+      ],
+      service: FakeFeedService(
+        paragraphsHandler: (f, b, c, {forceRefresh = false}) async {
+          if (c == 'c2') {
+            if (forceRefresh) return gate.future;
+            throw StateError('failed');
+          }
+          return pagedBodyOf(c).take(c == 'c1' ? 12 : 50).toList();
+        },
+      ),
+    );
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -370));
+    await tester.pumpAndSettle();
+    final next = find.text('c3 paragraph 0');
+    final top = tester.getTopLeft(next).dy;
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Loading…'), findsOneWidget);
+    expect(find.text('Retry').hitTestable(), findsNothing);
+    // Retained text aligns to the nearest physical pixel on repaint.
+    expect(
+      tester.getTopLeft(next).dy,
+      closeTo(top, 1 / tester.view.devicePixelRatio),
+    );
+    gate.complete(pagedBodyOf('c2'));
+    await tester.pumpAndSettle();
+    expect(find.text('Loading…'), findsNothing);
+  });
+
   /// Controller shared by successive [pumpWithSettings] calls of one test,
   /// so rebuilding with different settings updates the same manager state.
   ReaderController? sharedController;
@@ -516,12 +687,7 @@ void main() {
     final controller = sharedController ??= ReaderController();
     await tester.pumpWidget(
       MaterialApp(
-        localizationsDelegates: const [
-          AppLocalizations.delegate,
-          GlobalMaterialLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
-          GlobalCupertinoLocalizations.delegate,
-        ],
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ChapterContentManager(

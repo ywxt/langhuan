@@ -2,25 +2,27 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:langhuan/data/paragraph_id.dart';
+import 'package:langhuan/domain/reader_position.dart';
 import 'package:langhuan/features/bookshelf/listening/listening_controller.dart';
 import 'package:langhuan/features/bookshelf/listening/listening_providers.dart';
 import 'package:langhuan/features/bookshelf/listening/local_speech_engine.dart';
 import 'package:langhuan/features/bookshelf/reader_page.dart';
+import 'package:langhuan/features/bookshelf/reader_settings_provider.dart';
 import 'package:langhuan/features/bookshelf/reading_progress_provider.dart';
 import 'package:langhuan/features/bookshelf/widgets/chapter_content_manager.dart';
-import 'package:langhuan/features/bookshelf/reader_settings_provider.dart';
 import 'package:langhuan/features/bookshelf/widgets/horizontal_reader_view.dart';
 import 'package:langhuan/features/feeds/feed_service.dart';
 import 'package:langhuan/l10n/app_localizations.dart';
-import 'package:langhuan/shared/app_service.dart';
 import 'package:langhuan/rust_init.dart';
-import 'package:langhuan/src/rust/frb_generated.dart';
-import 'package:langhuan/src/rust/api/types.dart';
+import 'package:langhuan/shared/app_service.dart';
 import 'package:langhuan/src/rust/api/transformers.dart' as transformers;
+import 'package:langhuan/src/rust/api/types.dart';
+import 'package:langhuan/src/rust/frb_generated.dart';
 
 import 'fixture_feed.dart';
 

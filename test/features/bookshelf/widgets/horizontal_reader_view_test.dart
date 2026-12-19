@@ -1,9 +1,8 @@
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:langhuan/features/bookshelf/widgets/horizontal_reader_view.dart';
 import 'package:langhuan/features/bookshelf/widgets/page_breaker.dart';
 import 'package:langhuan/l10n/app_localizations.dart';
@@ -76,6 +75,11 @@ double _stripOffset(WidgetTester tester) => tester
     )
     .transform
     .storage[12];
+
+Finder _pageSnapshots() => find.descendant(
+  of: find.byKey(const ValueKey('horizontal-reader-page-strip')),
+  matching: find.byType(SnapshotWidget),
+);
 
 void main() {
   testWidgets('system brightness updates pixels of the retained current page', (
@@ -263,9 +267,16 @@ void main() {
       final gesture = await tester.startGesture(
         tester.getCenter(find.byType(HorizontalReaderView)),
       );
-      await gesture.moveBy(const Offset(-60, 0));
+      await gesture.moveBy(const Offset(-5, 0));
+      await tester.pump();
+      expect(_stripOffset(tester), 0);
+      await gesture.moveBy(const Offset(-5, 0));
+      await tester.pump();
+      expect(_stripOffset(tester), closeTo(-10, 0.01));
+      await gesture.moveBy(const Offset(-50, 0));
       await tester.pump();
       final start = _stripOffset(tester);
+      expect(start, closeTo(-60, 0.01));
       for (var i = 0; i < 100; i++) {
         await gesture.moveBy(const Offset(-0.1, 0));
         await tester.pump(const Duration(milliseconds: 4));
@@ -284,6 +295,83 @@ void main() {
       await gesture.cancel();
       await tester.pumpAndSettle();
       expect(_stripOffset(tester), 0);
+    });
+
+    testWidgets('rapid edge taps each turn one page across slot changes', (
+      tester,
+    ) async {
+      final pages = List.generate(
+        4,
+        (i) => ReaderSlotPage(_page('p$i', 'page $i')),
+      );
+      var index = 0;
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, update) {
+            return _host(
+              current: pages[index],
+              prev: index > 0 ? pages[index - 1] : null,
+              next: index < 3 ? pages[index + 1] : null,
+              isFirst: index == 0,
+              isLast: index == 3,
+              onNext: () => update(() => index++),
+              onPrev: () => update(() => index--),
+            );
+          },
+        ),
+      );
+      for (var i = 0; i < 3; i++) {
+        await tester.tapAt(const Offset(640, 300));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 110));
+      }
+      await tester.pumpAndSettle();
+      expect(index, 3);
+      expect(_stripOffset(tester), 0);
+      await tester.tapAt(const Offset(100, 300));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 70));
+      await tester.tapAt(const Offset(640, 300));
+      await tester.pumpAndSettle();
+      expect(index, 3);
+    });
+
+    testWidgets('last five percent settles without a 100ms tail', (
+      tester,
+    ) async {
+      var turns = 0;
+      await tester.pumpWidget(
+        _host(
+          next: ReaderSlotPage(_page('next', 'next page')),
+          onNext: () => turns++,
+        ),
+      );
+      final gesture = await tester.startGesture(const Offset(780, 300));
+      await gesture.moveBy(const Offset(-760, 0));
+      await tester.pump();
+      expect(_stripOffset(tester), -760);
+      await gesture.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(turns, 1);
+    });
+
+    testWidgets('fast fling shortens the remaining animation', (tester) async {
+      var turns = 0;
+      await tester.pumpWidget(
+        _host(
+          next: ReaderSlotPage(_page('next', 'next page')),
+          onNext: () => turns++,
+        ),
+      );
+      await tester.fling(
+        find.byType(HorizontalReaderView),
+        const Offset(-300, 0),
+        8000,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 145));
+      expect(turns, 1);
     });
 
     testWidgets('touch down holds settling immediately and tap resumes it', (
@@ -322,7 +410,7 @@ void main() {
       );
 
       final snapshots = tester.widgetList<SnapshotWidget>(
-        find.byType(SnapshotWidget),
+        _pageSnapshots(),
       );
       expect(snapshots, hasLength(3));
       expect(
@@ -357,7 +445,7 @@ void main() {
         ),
         findsNWidgets(3),
       );
-      expect(find.byType(SnapshotWidget), findsNWidgets(2));
+      expect(_pageSnapshots(), findsNWidgets(2));
     });
 
     testWidgets('drag left past the threshold settles onto next', (

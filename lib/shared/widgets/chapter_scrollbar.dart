@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A directory thumb large enough to find and drag on a touch screen.
 /// RawScrollbar also expands touch hit testing to a minimum of 48 pixels.

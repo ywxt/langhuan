@@ -1,26 +1,28 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../data/paragraph_id.dart';
+import '../../domain/reader_position.dart';
 import '../../l10n/app_localizations.dart';
 import '../../reader_gesture_binding.dart';
 import '../../shared/theme/app_theme.dart';
 import '../../shared/utils/app_log.dart';
+import '../../shared/utils/errors.dart';
 import '../../shared/widgets/empty_state.dart';
 import '../../shared/widgets/error_state.dart';
 import '../../shared/widgets/loading.dart';
 import '../../src/rust/api/types.dart';
 import '../feeds/feed_providers.dart';
-import '../feeds/feed_service.dart';
 import '../transformers/transformer_settings.dart';
+import 'bookshelf_provider.dart';
 import 'comments/comments_controller.dart';
 import 'comments/comments_panel.dart';
-import 'bookshelf_provider.dart';
 import 'listening/listening_controller.dart';
-import 'listening/listening_providers.dart';
 import 'listening/listening_panel.dart';
+import 'listening/listening_providers.dart';
 import 'reader_screen_controller.dart';
 import 'reader_settings_provider.dart';
 import 'reading_progress_provider.dart';

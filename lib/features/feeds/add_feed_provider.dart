@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'feed_preview_model.dart';
 import 'feed_providers.dart';
-import 'feed_service.dart';
 
 // ---------------------------------------------------------------------------
 // State

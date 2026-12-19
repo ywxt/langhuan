@@ -1,5 +1,6 @@
+import 'package:langhuan/domain/feed_models.dart';
+import 'package:langhuan/features/feeds/feed_preview_model.dart';
 import 'package:langhuan/features/feeds/feed_service.dart';
-import 'package:langhuan/features/bookshelf/bookshelf_operation.dart';
 import 'package:langhuan/src/rust/api/comments.dart';
 import 'package:langhuan/src/rust/api/types.dart';
 

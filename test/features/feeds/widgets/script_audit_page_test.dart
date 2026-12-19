@@ -1,7 +1,6 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:langhuan/features/feeds/feed_service.dart';
+import 'package:langhuan/features/feeds/feed_preview_model.dart';
 import 'package:langhuan/features/feeds/widgets/feed_preview_content.dart';
 import 'package:langhuan/features/feeds/widgets/feed_security_warning.dart';
 import 'package:langhuan/features/feeds/widgets/script_audit_page.dart';
@@ -11,12 +10,7 @@ import 'package:langhuan/src/rust/api/types.dart' show VersionChange;
 
 void main() {
   Widget app(Widget child, {ThemeData? theme}) => MaterialApp(
-    localizationsDelegates: const [
-      AppLocalizations.delegate,
-      GlobalMaterialLocalizations.delegate,
-      GlobalWidgetsLocalizations.delegate,
-      GlobalCupertinoLocalizations.delegate,
-    ],
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     home: Theme(
       data: theme ?? LanghuanTheme.light(),

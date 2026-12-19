@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 const fadeSlideTransitionDuration = Duration(milliseconds: 300);
 const fadeSlideReverseTransitionDuration = Duration(milliseconds: 240);

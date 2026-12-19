@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../domain/feed_models.dart';
 import '../../l10n/app_localizations.dart';
 import '../../shared/constants.dart';
 import '../../shared/theme/app_theme.dart';
@@ -14,7 +15,6 @@ import '../../shared/widgets/cover_placeholder.dart';
 import '../../shared/widgets/empty_state.dart';
 import '../../shared/widgets/loading.dart';
 import '../../shared/widgets/swipe_action_card.dart';
-import '../feeds/feed_service.dart';
 import 'book_detail_page.dart';
 import 'bookshelf_provider.dart';
 import 'widgets/book_cover.dart';

@@ -1,14 +1,15 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../src/rust/api/types.dart';
+import '../../domain/feed_models.dart';
+import '../../domain/reader_position.dart';
 import '../../shared/utils/app_log.dart';
+import '../../src/rust/api/types.dart';
 import '../feeds/feed_providers.dart';
-import '../feeds/feed_service.dart';
-import 'bookmark_provider.dart';
 import 'book_providers.dart';
+import 'bookmark_provider.dart';
 import 'bookshelf_provider.dart';
 import 'reading_progress_provider.dart';
 import 'widgets/reader_controller.dart';
@@ -16,15 +17,14 @@ import 'widgets/reader_types.dart';
 
 class ReaderScreenController extends ChangeNotifier {
   ReaderScreenController({
-    required WidgetRef ref,
-    required ReaderController readerController,
+    required this._ref,
+    required this._readerController,
     required this.feedId,
     required this.bookId,
     required this.initialChapterId,
     required this.initialParagraphId,
     this.shouldSaveProgress,
-  }) : _ref = ref,
-       _readerController = readerController;
+  });
 
   static const _saveDebounce = Duration(milliseconds: 400);
   static const _offsetEpsilon = 0.5;
@@ -46,8 +46,8 @@ class ReaderScreenController extends ChangeNotifier {
   ParagraphSelection? _selection;
 
   Timer? _progressSaveTimer;
-  _PendingProgress? _pendingProgress;
-  _PendingProgress? _lastSavedProgress;
+  ReaderPosition? _pendingProgress;
+  ReaderPosition? _lastSavedProgress;
 
   bool _disposed = false;
 
@@ -184,6 +184,12 @@ class ReaderScreenController extends ChangeNotifier {
   }
 
   void onPositionChanged(ReaderPosition pos) {
+    // Saving also updates the active chapter. Flush the last readable
+    // position before showing an error or loading slot, never after it.
+    if (pos.isPlaceholder) {
+      _progressSaveTimer?.cancel();
+      _flushPendingProgress();
+    }
     final progressNotifier = _ref.read(readingProgressProvider.notifier);
     progressNotifier.setActivePosition(
       chapterId: pos.chapterId,
@@ -197,15 +203,9 @@ class ReaderScreenController extends ChangeNotifier {
       return;
     }
 
-    final pending = _PendingProgress(
-      chapterId: pos.chapterId,
-      paragraphId: pos.paragraphId,
-      paragraphOffset: pos.paragraphOffset,
-      charOffset: pos.charOffset,
-    );
-
-    if (_pendingProgress?.isNear(pending, _offsetEpsilon) ?? false) return;
-    _pendingProgress = pending;
+    if (pos.isPlaceholder) return;
+    if (_pendingProgress?.isNear(pos, _offsetEpsilon) ?? false) return;
+    _pendingProgress = pos;
 
     _progressSaveTimer?.cancel();
     _progressSaveTimer = Timer(_saveDebounce, _flushPendingProgress);
@@ -432,29 +432,5 @@ class ReaderScreenController extends ChangeNotifier {
     _progressSaveTimer?.cancel();
     _progressSaveTimer = null;
     super.dispose();
-  }
-}
-
-class _PendingProgress {
-  const _PendingProgress({
-    required this.chapterId,
-    required this.paragraphId,
-    required this.paragraphOffset,
-    this.charOffset = 0,
-  });
-
-  final String chapterId;
-  final String paragraphId;
-  final double paragraphOffset;
-
-  /// Character offset of the page-leading character within the paragraph
-  /// (horizontal mode).
-  final int charOffset;
-
-  bool isNear(_PendingProgress other, double epsilon) {
-    return chapterId == other.chapterId &&
-        paragraphId == other.paragraphId &&
-        (paragraphOffset - other.paragraphOffset).abs() <= epsilon &&
-        charOffset == other.charOffset;
   }
 }

@@ -1,14 +1,16 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show DragStartBehavior;
+import 'package:material_ui/material_ui.dart';
 
 import '../../../shared/widgets/loading.dart';
 import '../../../src/rust/api/types.dart';
 import 'chapter_status_block.dart';
-import 'page_content_view.dart';
 import 'page_breaker.dart';
+import 'page_content_view.dart';
+import 'reader_desktop_controls.dart';
+import 'reader_drag_region.dart';
+import 'reader_end_page.dart';
 import 'reader_page_canvas_painter.dart';
 import 'reader_pixel_aligned.dart';
-import 'reader_end_page.dart';
-import 'reader_desktop_controls.dart';
 
 /// What a page slot of the paged reader shows.
 ///
@@ -175,6 +177,7 @@ class _HorizontalReaderViewState extends State<HorizontalReaderView>
   // Tween endpoints for the current settle animation.
   double _tweenStart = 0;
   double _tweenEnd = 0;
+  Curve _settleCurve = Curves.easeOut;
 
   static const _swipeFraction = 0.25;
   static const _velocityThreshold = 300.0; // px/s
@@ -296,11 +299,11 @@ class _HorizontalReaderViewState extends State<HorizontalReaderView>
     }
   }
 
-  void _onDragUpdate(DragUpdateDetails details) {
+  void _onDragUpdate(DragUpdateDetails details, double pageWidth) {
     var next = _offset.value + details.delta.dx;
     if (!_canGoPrev && next > 0) next = 0;
     if (!_canGoNext && next < 0) next = 0;
-    _offset.value = next;
+    _offset.value = next.clamp(-pageWidth, pageWidth);
   }
 
   void _onDragEnd(DragEndDetails details, double pageWidth) {
@@ -321,32 +324,35 @@ class _HorizontalReaderViewState extends State<HorizontalReaderView>
     }
 
     _settleDir = dir;
-    _animateTo(dir * pageWidth, pageWidth);
+    _animateTo(dir * pageWidth, pageWidth, velocity: velocity);
   }
 
   void _onTapUp(TapUpDetails details, double pageWidth) {
-    if (_busy) return;
     final dx = details.localPosition.dx;
-    if (dx < pageWidth / 3) {
-      // Animate the strip exactly like a swipe settle so tap turns and
-      // drag turns share one motion language.
-      if (_canGoPrev) {
-        widget.onPageTurnStart?.call();
-        _settleDir = 1;
-        _animateTo(pageWidth, pageWidth);
-      }
-    } else if (dx > pageWidth * 2 / 3) {
-      if (_canGoNext) {
-        widget.onPageTurnStart?.call();
-        _settleDir = -1;
-        _animateTo(-pageWidth, pageWidth);
-      }
-    } else {
-      widget.onToggleControls();
+    if (dx >= pageWidth / 3 && dx <= pageWidth * 2 / 3) {
+      if (!_busy) widget.onToggleControls();
+      return;
     }
+
+    final direction = dx < pageWidth / 3 ? 1 : -1;
+    // Only a confirmed edge tap commits the interrupted turn. A drag can
+    // still take over the held strip, and a centre tap resumes it.
+    if (_isSettling || _pendingSettle) {
+      if (_isSettling) {
+        _holdingSettle = false;
+        _anim.value = 1;
+      }
+      // Wait for the parent to rotate the slots before checking boundaries.
+      // End-of-book transitions also change the strip in the next build.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _turnPage(direction, pageWidth);
+      });
+      return;
+    }
+    _turnPage(direction, pageWidth);
   }
 
-  void _turnFromDesktop(int direction, double pageWidth) {
+  void _turnPage(int direction, double pageWidth) {
     if (_busy) return;
     if (direction < 0 ? !_canGoNext : !_canGoPrev) return;
     widget.onPageTurnStart?.call();
@@ -354,14 +360,24 @@ class _HorizontalReaderViewState extends State<HorizontalReaderView>
     _animateTo(direction * pageWidth, pageWidth);
   }
 
-  void _animateTo(double target, double pageWidth) {
+  void _animateTo(double target, double pageWidth, {double velocity = 0}) {
     _tweenStart = _offset.value;
     _tweenEnd = target;
 
-    final distance = (target - _tweenStart).abs();
-    final ms = (distance / pageWidth * 300).clamp(100.0, 350.0);
+    final delta = target - _tweenStart;
+    final distance = delta.abs();
+    var ms = (distance / pageWidth * 300).clamp(0.0, 350.0);
+    _settleCurve = Curves.easeOut;
+    if (velocity * delta > 0) {
+      // Match the release speed at t=0 and reach zero speed at t=1.
+      // Limiting the initial slope to 2 keeps fast flings monotonic.
+      final speed = velocity.abs();
+      ms = ms.clamp(0.0, 2000 * distance / speed);
+      final slope = speed * ms / (1000 * distance);
+      _settleCurve = Cubic(1 / 3, slope / 3, 2 / 3, 1);
+    }
 
-    _anim.duration = Duration(milliseconds: ms.toInt());
+    _anim.duration = Duration(microseconds: (ms * 1000).round());
     // Set _isSettling AFTER reset so the dismissed status from reset()
     // doesn't trigger _onSettleComplete.
     _anim.reset();
@@ -370,8 +386,7 @@ class _HorizontalReaderViewState extends State<HorizontalReaderView>
   }
 
   void _onAnimTick() {
-    // Lerp between start and end using easeOut curve applied to controller value.
-    final t = Curves.easeOut.transform(_anim.value);
+    final t = _settleCurve.transform(_anim.value);
     _offset.value = _tweenStart + (_tweenEnd - _tweenStart) * t;
   }
 
@@ -389,8 +404,8 @@ class _HorizontalReaderViewState extends State<HorizontalReaderView>
     _settleDir = 0;
 
     if (dir == 0) {
-      // Snap-back: no page change, just reset offset.
-      _offset.value = 0;
+      // A load or refresh may have completed while the strip was frozen.
+      setState(() => _offset.value = 0);
       return;
     }
 
@@ -483,30 +498,39 @@ class _HorizontalReaderViewState extends State<HorizontalReaderView>
           ],
         );
 
+        // Limit the smaller touch threshold to page turns. Paragraphs and
+        // embedded controls keep the original device gesture settings.
+        final media = MediaQuery.of(context);
         return ReaderDesktopControls(
-          onPrevious: () => _turnFromDesktop(1, pageWidth),
-          onNext: () => _turnFromDesktop(-1, pageWidth),
+          onPrevious: () => _turnPage(1, pageWidth),
+          onNext: () => _turnPage(-1, pageWidth),
           scrollToTurn: true,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onHorizontalDragDown: _onDragDown,
-            onHorizontalDragStart: _onDragStart,
-            onHorizontalDragUpdate: _onDragUpdate,
-            onHorizontalDragEnd: (d) => _onDragEnd(d, pageWidth),
-            onHorizontalDragCancel: () => _onDragCancel(pageWidth),
-            onTapUp: (d) => _onTapUp(d, pageWidth),
-            child: ClipRect(
-              child: ValueListenableBuilder<double>(
-                valueListenable: _offset,
-                child: pageStrip,
-                builder: (context, offset, child) {
-                  return Transform.translate(
-                    key: const ValueKey('horizontal-reader-page-strip'),
-                    offset: Offset(offset, 0),
-                    transformHitTests: false,
-                    child: ReaderPixelAligned(child: child!),
-                  );
-                },
+          child: ReaderDragRegion(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              dragStartBehavior: DragStartBehavior.down,
+              onHorizontalDragDown: _onDragDown,
+              onHorizontalDragStart: _onDragStart,
+              onHorizontalDragUpdate: (d) => _onDragUpdate(d, pageWidth),
+              onHorizontalDragEnd: (d) => _onDragEnd(d, pageWidth),
+              onHorizontalDragCancel: () => _onDragCancel(pageWidth),
+              onTapUp: (d) => _onTapUp(d, pageWidth),
+              child: MediaQuery(
+                data: media,
+                child: ClipRect(
+                  child: ValueListenableBuilder<double>(
+                    valueListenable: _offset,
+                    child: pageStrip,
+                    builder: (context, offset, child) {
+                      return Transform.translate(
+                        key: const ValueKey('horizontal-reader-page-strip'),
+                        offset: Offset(offset, 0),
+                        transformHitTests: false,
+                        child: ReaderPixelAligned(child: child!),
+                      );
+                    },
+                  ),
+                ),
               ),
             ),
           ),

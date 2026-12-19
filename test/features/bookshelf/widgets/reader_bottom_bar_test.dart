@@ -1,10 +1,8 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-
+import 'package:langhuan/domain/feed_models.dart';
 import 'package:langhuan/features/bookshelf/reader_settings_provider.dart';
 import 'package:langhuan/features/bookshelf/widgets/reader_bottom_bar.dart';
-import 'package:langhuan/features/feeds/feed_service.dart';
 import 'package:langhuan/l10n/app_localizations.dart';
 import 'package:langhuan/shared/theme/app_theme.dart';
 
@@ -17,12 +15,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: baseTheme,
-        localizationsDelegates: const [
-          AppLocalizations.delegate,
-          GlobalMaterialLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
-          GlobalCupertinoLocalizations.delegate,
-        ],
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           bottomNavigationBar: ValueListenableBuilder<ReaderThemeMode>(

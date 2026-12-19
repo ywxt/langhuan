@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Shows a success snackbar with a leading check icon.
 ScaffoldFeatureController<SnackBar, SnackBarClosedReason> showSuccessSnack(

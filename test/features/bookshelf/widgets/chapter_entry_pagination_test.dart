@@ -1,15 +1,12 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'package:langhuan/features/bookshelf/reader_settings_provider.dart'
-    show ReaderPageMode;
+import 'package:langhuan/data/paragraph_id.dart';
+import 'package:langhuan/domain/feed_models.dart';
+import 'package:langhuan/domain/reader_position.dart';
 import 'package:langhuan/features/bookshelf/widgets/chapter_content_manager.dart';
 import 'package:langhuan/features/bookshelf/widgets/reader_controller.dart';
-import 'package:langhuan/features/feeds/feed_service.dart'
-    show ChapterInfoModel, ParagraphIdStringExt;
-import 'package:langhuan/src/rust/api/types.dart';
 import 'package:langhuan/l10n/app_localizations.dart';
+import 'package:langhuan/src/rust/api/types.dart';
 
 import '../../feeds/fake_feed_service.dart';
 
@@ -74,12 +71,7 @@ void main() {
     addTearDown(controller.dispose);
     await tester.pumpWidget(
       MaterialApp(
-        localizationsDelegates: const [
-          AppLocalizations.delegate,
-          GlobalMaterialLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
-          GlobalCupertinoLocalizations.delegate,
-        ],
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ChapterContentManager(

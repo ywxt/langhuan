@@ -1,10 +1,10 @@
-import '../feeds/feed_service.dart' show ParagraphIdStringExt;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../../data/paragraph_id.dart';
 import '../../src/rust/api/comments.dart' show CommentItem;
 import '../../src/rust/api/debug.dart';
 import '../../src/rust/api/types.dart';
@@ -37,14 +37,11 @@ abstract final class DeveloperAgentRoutes {
 /// random bearer token, and never binds to a LAN interface.
 class DeveloperAgentServer {
   DeveloperAgentServer({
-    DebugStageRunner runner = debugRunStage,
-    InstalledScriptLoader installedScriptLoader = debugGetInstalledScript,
-    EditorScriptWriter? editorScriptWriter,
+    this._runner = debugRunStage,
+    this._installedScriptLoader = debugGetInstalledScript,
+    this._editorScriptWriter,
     bool Function()? workspaceBusy,
-  }) : _runner = runner,
-       _installedScriptLoader = installedScriptLoader,
-       _editorScriptWriter = editorScriptWriter,
-       _workspaceBusy = workspaceBusy ?? (() => false);
+  }) : _workspaceBusy = workspaceBusy ?? (() => false);
 
   static const _maxRequestBytes = 2 * 1024 * 1024;
 

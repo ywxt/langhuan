@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../data/paragraph_id.dart';
+import '../../../data/reader_source.dart';
+import '../../../domain/feed_models.dart';
 import '../../../src/rust/api/types.dart';
-import '../../feeds/feed_service.dart';
 import 'local_speech_engine.dart';
 
 enum ListeningStatus { idle, loading, playing, paused, completed, error }
@@ -13,7 +15,7 @@ class ListeningController extends ChangeNotifier {
   ListeningController(this._service, this._engine, {this.preparePlayback}) {
     _restoreSettings();
   }
-  final FeedService _service;
+  final ReaderSource _service;
   final SpeechEngine _engine;
   final Future<void> Function()? preparePlayback;
   bool _resumeAfterConfiguration = false;

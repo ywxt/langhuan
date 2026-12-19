@@ -1,15 +1,15 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../domain/feed_models.dart';
 import '../../l10n/app_localizations.dart';
 import '../../shared/theme/app_theme.dart';
 import '../../shared/utils/errors.dart';
 import '../../shared/widgets/loading.dart';
 import 'auth_webview.dart';
 import 'feed_providers.dart';
-import 'feed_service.dart';
 
 /// Login flow for a feed that requires authentication.
 ///

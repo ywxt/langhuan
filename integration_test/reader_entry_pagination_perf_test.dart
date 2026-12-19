@@ -1,12 +1,12 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:langhuan/data/paragraph_id.dart';
 import 'package:langhuan/features/bookshelf/widgets/comment_badge.dart';
 import 'package:langhuan/features/bookshelf/widgets/page_breaker.dart';
-import 'package:langhuan/features/feeds/feed_service.dart';
 import 'package:langhuan/l10n/app_localizations.dart';
 import 'package:langhuan/src/rust/api/types.dart';
 
@@ -121,7 +121,11 @@ void main() {
     final theme = Theme.of(readerContext);
     final paragraphs = buildChapter();
     report(
-      '[probe] mode=${kDebugMode ? 'debug' : kProfileMode ? 'profile' : 'release'} '
+      '[probe] mode=${kDebugMode
+          ? 'debug'
+          : kProfileMode
+          ? 'profile'
+          : 'release'} '
       'paragraphs=${paragraphs.length} '
       'badged=${paragraphs.where((p) => (p.commentCount ?? 0) > 0).length} '
       'bodyChars=${paragraphs.fold<int>(0, (a, p) => a + (p is ParagraphContent_Text ? p.content.length : 0))}',

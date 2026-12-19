@@ -3,7 +3,7 @@
 # The SDK is composed from two androidenv builds merged into one root: a
 # build side carrying every platform AGP must find — the compileSdk levels
 # the app and the Android plugins declare (35, 36) — plus the NDK pinned by
-# Flutter 3.47 for the Rust cross builds, and an emulator side carrying
+# Flutter 3.50 for the Rust cross builds, and an emulator side carrying
 # only the API 36 system image the AVD boots plus the emulator itself.
 # androidenv cross-products system images with platforms, so a single
 # composition would pull a > 4 GB image for every build platform; the
@@ -41,7 +41,7 @@ let
 
   # flutter_rust_bridge cross-compiles Rust into the APKs;
   # android/app/build.gradle uses `ndkVersion = flutter.ndkVersion`,
-  # which Flutter 3.47 pins to this exact version. Both the version
+  # which Flutter 3.50 pins to this exact version. Both the version
   # list and includeNDK are required.
   ndkVersions = [ "28.2.13676358" ];
 

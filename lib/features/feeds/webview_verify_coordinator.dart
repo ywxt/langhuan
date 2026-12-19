@@ -4,7 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../router/app_router.dart';
-import 'feed_service.dart';
+import 'feed_mappers.dart';
+import 'feed_providers.dart';
 
 /// Keeps the app-wide WebView verification prompt stream open and presents
 /// each prompt.
@@ -20,7 +21,7 @@ import 'feed_service.dart';
 /// the loop parks on `push` until the page pops.
 final webviewVerifyCoordinatorProvider = FutureProvider<void>((ref) async {
   final router = ref.watch(appRouterProvider);
-  final service = FeedService.instance;
+  final service = ref.watch(feedServiceProvider);
 
   final stream = await service.openWebviewPromptStream();
   ref.onDispose(() => unawaited(stream.cancel()));
@@ -28,7 +29,7 @@ final webviewVerifyCoordinatorProvider = FutureProvider<void>((ref) async {
   while (true) {
     final prompt = await stream.next();
     if (prompt == null) break;
-    final model = WebviewPromptModel.fromRust(prompt);
+    final model = webviewPromptFromRust(prompt);
     try {
       await router.pushNamed('webview-verify', extra: model);
     } catch (error, stack) {

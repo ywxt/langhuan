@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Stable Hero tag shared by book lists and the book detail page.
 String bookCoverHeroTag(String feedId, String bookId) =>

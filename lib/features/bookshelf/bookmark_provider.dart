@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../domain/feed_models.dart';
 import '../feeds/feed_providers.dart';
-import '../feeds/feed_service.dart';
 
 class BookmarkState {
   const BookmarkState({

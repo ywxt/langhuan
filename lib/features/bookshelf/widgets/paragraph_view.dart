@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../shared/theme/app_theme.dart';
 import '../../../shared/widgets/loading.dart';
@@ -20,6 +20,11 @@ class ParagraphView extends StatelessWidget {
     this.onLongPress,
     this.commentCount,
     this.onCommentTap,
+    this.visibleText,
+    this.isContinuation = false,
+    this.continuesOnNextPage = false,
+    this.badgeGap,
+    this.badgeCompact = false,
   });
 
   final ParagraphContent paragraph;
@@ -31,8 +36,13 @@ class ParagraphView extends StatelessWidget {
   final bool selected;
   final void Function(Rect globalRect)? onLongPress;
 
-  /// Source-reported paragraph-comment total. A positive value shows the
-  /// badge; the whole paragraph block becomes tappable via [onCommentTap].
+  /// A paginated fragment retains its source for selection and comments.
+  final String? visibleText;
+  final bool isContinuation;
+  final bool continuesOnNextPage;
+  final double? badgeGap;
+  final bool badgeCompact;
+
   final int? commentCount;
 
   /// Opens this paragraph's comments. Only set when a badge shows; wired
@@ -52,19 +62,24 @@ class ParagraphView extends StatelessWidget {
     );
     final showBadge = commentCount != null && commentCount! > 0;
 
-    final child = switch (paragraph) {
+    Widget result = switch (paragraph) {
       ParagraphContent_Title(:final text) => BadgedText(
-        text: text,
+        text: visibleText ?? text,
         style: typo.title,
         textAlign: TextAlign.center,
+        badgeGap: badgeGap,
+        badgeCompact: badgeCompact,
         commentCount: commentCount,
         onCommentTap: onCommentTap,
       ),
       ParagraphContent_Text(:final content, :final layout) => BadgedText(
-        text: content,
-        firstLineIndent: layout.firstLineIndent.toDouble(),
+        text: visibleText ?? content,
+        continuesOnNextPage: continuesOnNextPage,
+        firstLineIndent: isContinuation ? 0 : layout.firstLineIndent.toDouble(),
         style: typo.body,
         textAlign: ReaderTypography.bodyAlign,
+        badgeGap: badgeGap,
+        badgeCompact: badgeCompact,
         commentCount: commentCount,
         onCommentTap: onCommentTap,
       ),
@@ -125,8 +140,6 @@ class ParagraphView extends StatelessWidget {
         },
       ),
     };
-
-    Widget result = child;
 
     if (selected) {
       result = DecoratedBox(

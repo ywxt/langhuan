@@ -1,23 +1,25 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../../../data/paragraph_id.dart';
+import '../../../data/reader_source.dart';
+import '../../../domain/feed_models.dart';
+import '../../../domain/reader_position.dart';
 import '../../../shared/theme/app_theme.dart';
 import '../../../shared/widgets/loading.dart';
 import '../../../src/rust/api/types.dart';
-import '../../feeds/feed_service.dart';
 import '../comments/chapter_end_comments.dart';
 import '../comments/comments_controller.dart';
-import '../reader_settings_provider.dart' show ReaderPageMode;
+import 'comment_badge.dart';
 import 'horizontal_reader_view.dart';
 import 'page_breaker.dart';
-import 'comment_badge.dart';
 import 'reader_chapter_window.dart';
 import 'reader_controller.dart';
 import 'reader_glyph_warmup.dart';
-import 'reader_typography.dart';
 import 'reader_types.dart';
+import 'reader_typography.dart';
 import 'seamless_vertical_reader.dart';
 
 /// Wires the shared [ReaderChapterWindow] into the active reader view.
@@ -65,7 +67,7 @@ class ChapterContentManager extends StatefulWidget {
 
   /// Chapter paragraph source. Injected so tests can supply a fake and the
   /// widget never reaches for the app-wide singleton.
-  final FeedService feedService;
+  final ReaderSource feedService;
   final String feedId;
   final String bookId;
   final List<ChapterInfoModel> chapters;
@@ -203,6 +205,8 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
   // Canonical horizontal position.
   String _activeChapterId = '';
   int _activeLocalPageIndex = 0;
+  bool _enterFromEnd = false;
+  ReaderPosition? _retryPosition;
   final _verticalReaderKey = GlobalKey<SeamlessVerticalReaderState>();
   String _pendingJumpParagraphId = '';
   int _pendingJumpCharOffset = 0;
@@ -221,25 +225,24 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
   /// A page-progress publish is pending for the end of the current frame.
   bool _pageProgressPublishScheduled = false;
 
-  String _lastReportedChapterId = '';
-  String _lastReportedParagraphId = '';
-  int _lastReportedCharOffset = 0;
+  ReaderPosition? _lastReported;
 
   @override
   void initState() {
     super.initState();
 
+    final jump = widget.controller.consumeJump();
     final startId =
-        widget.controller.pendingChapterId ??
+        jump?.chapterId ??
         (widget.chapters.isNotEmpty ? widget.chapters.first.id : '');
-    final pendingParagraphId = widget.controller.pendingParagraphId;
-    final pendingCharOffset = widget.controller.pendingCharOffset;
-    widget.controller.consumeJump();
+    final pendingParagraphId = jump?.paragraphId ?? '';
+    final pendingCharOffset = jump?.charOffset ?? 0;
     widget.controller.addListener(_onControllerCommand);
     widget.controller.isParagraphVisible = _isParagraphVisible;
     widget.controller.onCancelPendingNavigation = _cancelPendingNavigation;
 
     _activeChapterId = startId;
+    _lastReported = jump;
     _pendingJumpParagraphId = pendingParagraphId;
     _pendingJumpCharOffset = pendingCharOffset;
     _issueVerticalTarget(chapterId: startId, paragraphId: pendingParagraphId);
@@ -248,7 +251,6 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
       chapters: widget.chapters,
       anchorChapterId: startId,
       loader: _loadChapterParagraphs,
-      maxWindowChapters: 8,
     );
     _window!.addListener(_onWindowChanged);
     final pendingUpdate = widget.controller.consumeChapterUpdate();
@@ -316,15 +318,8 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
         chapterId == _activeChapterId &&
         _pendingJumpParagraphId.isNotEmpty &&
         paragraphs.isNotEmpty) {
-      final ids = paragraphs.map((p) => p.id.toStringValue()).toList();
-      if (!ids.contains(_pendingJumpParagraphId)) {
-        final resolved =
-            ids
-                .where(
-                  (id) => sameOriginalParagraph(id, _pendingJumpParagraphId),
-                )
-                .firstOrNull ??
-            ids.first;
+      final resolved = _resolveParagraph(paragraphs, _pendingJumpParagraphId);
+      if (resolved != _pendingJumpParagraphId) {
         _pendingJumpParagraphId = resolved;
         _pendingJumpCharOffset = 0;
         _issueVerticalTarget(chapterId: chapterId, paragraphId: resolved);
@@ -332,6 +327,13 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
     }
     _scheduleGlyphWarmup(chapterId, paragraphs);
     return paragraphs;
+  }
+
+  String _resolveParagraph(List<ParagraphContent> paragraphs, String target) {
+    final ids = paragraphs.map((p) => p.id.toStringValue()).toList();
+    if (ids.contains(target)) return target;
+    return ids.where((id) => sameOriginalParagraph(id, target)).firstOrNull ??
+        ids.first;
   }
 
   void _scheduleGlyphWarmup(
@@ -388,6 +390,8 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
   }
 
   void _cancelPendingNavigation() {
+    _retryPosition = null;
+    _enterFromEnd = false;
     _pendingJumpParagraphId = '';
     _pendingJumpCharOffset = 0;
     _verticalEstimatePending = false;
@@ -401,15 +405,15 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
       _onChapterUpdate(update.chapterId, update.state);
     }
 
-    final targetId = widget.controller.pendingChapterId;
-    if (targetId == null) return;
-    final paragraphId = widget.controller.pendingParagraphId;
-    final charOffset = widget.controller.pendingCharOffset;
-    widget.controller.consumeJump();
-    _onJumpCommand(targetId, paragraphId, charOffset);
+    final jump = widget.controller.consumeJump();
+    if (jump != null) {
+      _onJumpCommand(jump.chapterId, jump.paragraphId, jump.charOffset);
+    }
   }
 
   void _onJumpCommand(String chapterId, String paragraphId, int charOffset) {
+    _retryPosition = null;
+    _enterFromEnd = false;
     _activeChapterId = chapterId;
     _activeLocalPageIndex = 0;
     _pendingJumpParagraphId = paragraphId;
@@ -423,22 +427,39 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
     setState(() {});
   }
 
+  ReaderPosition? _positionBeforeFailure(String chapterId) {
+    final saved = _retryPosition ?? _lastReported;
+    if (saved != null &&
+        saved.chapterId == chapterId &&
+        saved.paragraphId.isNotEmpty) {
+      return saved;
+    }
+    if (_pendingJumpParagraphId.isEmpty || chapterId != _activeChapterId) {
+      return null;
+    }
+    return ReaderPosition(
+      chapterId: chapterId,
+      paragraphId: _pendingJumpParagraphId,
+      charOffset: _pendingJumpCharOffset,
+    );
+  }
+
   void _onChapterUpdate(String chapterId, ChapterLoadState state) {
     _pagesByChapter.remove(chapterId);
     _badgeIdsByChapter.remove(chapterId);
     _paginationJobs.remove(chapterId);
     _freshPages.remove(chapterId);
-    final visibleChapterId =
-        widget.pageMode == ReaderPageMode.vertical &&
-            _lastReportedChapterId.isNotEmpty
-        ? _lastReportedChapterId
+    final visibleChapterId = widget.pageMode == ReaderPageMode.vertical
+        ? _lastReported?.chapterId ?? _activeChapterId
         : _activeChapterId;
     final showError =
         state is ChapterLoadError && chapterId == visibleChapterId;
     if (showError) {
+      final retry = _positionBeforeFailure(chapterId);
       _activeChapterId = chapterId;
-      _activeLocalPageIndex = 0;
+      _activeLocalPageIndex = -1;
       _cancelPendingNavigation();
+      _retryPosition = retry;
       _issueVerticalTarget(chapterId: chapterId);
     }
     _window!.updateChapter(chapterId, state, reanchor: showError);
@@ -448,6 +469,37 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
   // ── Window bookkeeping ──────────────────────────────────────────────────
 
   void _onWindowChanged() {
+    // Initial vertical restoration can fail before the target paragraph
+    // has ever been laid out. Reissue it with a new token on recovery.
+    final target = _verticalTarget;
+    if (widget.pageMode == ReaderPageMode.vertical &&
+        _verticalEstimatePending &&
+        target != null &&
+        _window!.stateOf(target.chapterId) is ChapterLoadError) {
+      _retryPosition ??= ReaderPosition(
+        chapterId: target.chapterId,
+        paragraphId: target.paragraphId,
+        paragraphOffset: target.paragraphOffset,
+      );
+      _verticalEstimatePending = false;
+    }
+    final retry = _retryPosition;
+    if (retry != null) {
+      final paragraphs = _window!.paragraphsOf(retry.chapterId);
+      if (paragraphs != null && paragraphs.isNotEmpty) {
+        _retryPosition = null;
+        final id = _resolveParagraph(paragraphs, retry.paragraphId);
+        final offset = id == retry.paragraphId ? retry.paragraphOffset : 0.0;
+        _pendingJumpParagraphId = id;
+        _pendingJumpCharOffset = id == retry.paragraphId ? retry.charOffset : 0;
+        _issueVerticalTarget(
+          chapterId: retry.chapterId,
+          paragraphId: id,
+          paragraphOffset: offset,
+        );
+        _reportPosition(retry.chapterId, id, offset, _pendingJumpCharOffset);
+      }
+    }
     _resolveHorizontalPendingJump();
     if (widget.pageMode == ReaderPageMode.horizontal) {
       _preloadWindowEdgesForHorizontal();
@@ -492,6 +544,13 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
     final window = _window!;
     final entries = _buildFlatEntries();
     if (entries.isEmpty) return;
+    // A failed edge still needs a neighbour to turn to. Expand one slot
+    // only, so a failing source cannot trigger a chain of automatic loads.
+    if (window.stateOf(_activeChapterId) is ChapterLoadError) {
+      if (entries.first.chapterId == _activeChapterId) window.expandAbove();
+      if (entries.last.chapterId == _activeChapterId) window.expandBelow();
+      return;
+    }
     // Only a materialized active page can judge edge distance. Resolving
     // against loading placeholders used to fall back to index 0 on entry,
     // which read as "at both edges" and expanded the window before anything
@@ -551,8 +610,8 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
       _pagesByChapter.clear();
       _paginationJobs.clear();
       _freshPages.clear();
-      _pendingJumpParagraphId = _lastReportedParagraphId;
-      _pendingJumpCharOffset = _lastReportedCharOffset;
+      _pendingJumpParagraphId = _lastReported?.paragraphId ?? '';
+      _pendingJumpCharOffset = _lastReported?.charOffset ?? 0;
     }
     _lastPageSize = pageSize;
     _layoutTextTheme = textTheme;
@@ -677,10 +736,18 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
 
   void _completePaginationJob(PaginationJob job) {
     _paginationJobs.remove(job.chapterId);
-    _pagesByChapter[job.chapterId] = job.result;
+    final pages = job.result;
+    _pagesByChapter[job.chapterId] = pages;
     _freshPages.add(job.chapterId);
     if (job.chapterId == _activeChapterId) {
       _resolveHorizontalPendingJump();
+      if (widget.pageMode == ReaderPageMode.horizontal &&
+          _activeLocalPageIndex < 0 &&
+          pages.isNotEmpty) {
+        _activeLocalPageIndex = _enterFromEnd ? pages.length - 1 : 0;
+        _enterFromEnd = false;
+        _reportCurrentHorizontalPosition();
+      }
       _reissueVerticalTargetAfterPagination(job.chapterId);
     }
   }
@@ -694,9 +761,11 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
   void _issueVerticalTarget({
     required String chapterId,
     String paragraphId = '',
+    double paragraphOffset = 0,
   }) {
     _verticalTarget = ReaderScrollTarget(
       token: ++_scrollToken,
+      paragraphOffset: paragraphOffset,
       chapterId: chapterId,
       paragraphId: paragraphId,
     );
@@ -712,7 +781,11 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
     if (!_verticalEstimatePending) return;
     final target = _verticalTarget;
     if (target == null || target.chapterId != chapterId) return;
-    _issueVerticalTarget(chapterId: chapterId, paragraphId: target.paragraphId);
+    _issueVerticalTarget(
+      chapterId: chapterId,
+      paragraphId: target.paragraphId,
+      paragraphOffset: target.paragraphOffset,
+    );
     setState(() {});
   }
 
@@ -794,7 +867,7 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
         // pending-jump resolution still waits for fresh pages above.
         final masked =
             chapterId == _activeChapterId &&
-            _pendingJumpParagraphId.isNotEmpty &&
+            (_pendingJumpParagraphId.isNotEmpty || _enterFromEnd) &&
             _paginationJobs.containsKey(chapterId) &&
             _pagesByChapter[chapterId] == null;
         final pages = masked ? const <PageContent>[] : _pagesFor(chapterId);
@@ -967,31 +1040,21 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
 
   // ── Page turns (horizontal) ─────────────────────────────────────────────
 
-  void _applyActiveEntry(_FlatEntry entry) {
+  void _applyActiveEntry(_FlatEntry entry, {bool backwards = false}) {
+    _retryPosition = null;
+    _enterFromEnd = backwards && entry.localPageIndex < 0;
     _activeChapterId = entry.chapterId;
     _activeLocalPageIndex = entry.localPageIndex;
     _pendingJumpParagraphId = '';
   }
 
-  void _onHorizontalNextPage() {
+  void _turnPage(int delta) {
     final entries = _buildFlatEntries();
     final abs = _resolveActiveAbsoluteIndex(entries);
     if (abs < 0) return;
-    if (abs < entries.length - 1) {
-      _applyActiveEntry(entries[abs + 1]);
-      _reportCurrentHorizontalPosition();
-    }
-    _preloadWindowEdgesForHorizontal();
-    _window!.maintainAround(_activeChapterId);
-    setState(() {});
-  }
-
-  void _onHorizontalPrevPage() {
-    final entries = _buildFlatEntries();
-    final abs = _resolveActiveAbsoluteIndex(entries);
-    if (abs < 0) return;
-    if (abs > 0) {
-      _applyActiveEntry(entries[abs - 1]);
+    final next = abs + delta;
+    if (next >= 0 && next < entries.length) {
+      _applyActiveEntry(entries[next], backwards: delta < 0);
       _reportCurrentHorizontalPosition();
     }
     _preloadWindowEdgesForHorizontal();
@@ -1035,15 +1098,20 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
     double offset, [
     int charOffset = 0,
   ]) {
-    _lastReportedChapterId = chapterId;
-    _lastReportedParagraphId = paragraphId;
-    _lastReportedCharOffset = charOffset;
-    widget.controller.reportPosition(
+    if (_retryPosition?.chapterId != chapterId) _retryPosition = null;
+    final position = ReaderPosition(
+      isPlaceholder:
+          paragraphId.isEmpty &&
+          (_window!.stateOf(chapterId) is! ChapterLoaded ||
+              (widget.pageMode == ReaderPageMode.horizontal &&
+                  _activeLocalPageIndex < 0)),
       chapterId: chapterId,
       paragraphId: paragraphId,
       paragraphOffset: offset,
       charOffset: charOffset,
     );
+    _lastReported = position;
+    widget.controller.onPositionChanged?.call(position);
     // Vertical scrolls report positions without rebuilding this manager,
     // so the publish cannot wait for the next build there.
     _schedulePageProgressPublish();
@@ -1102,10 +1170,8 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
   /// same whole-book percentage the bookshelf computes, so the two surfaces
   /// agree on one reading position.
   ReaderChapterProgress? _computeVerticalProgress() {
-    final chapterId = _lastReportedChapterId.isNotEmpty
-        ? _lastReportedChapterId
-        : _activeChapterId;
-    final paragraphId = _lastReportedParagraphId;
+    final chapterId = _lastReported?.chapterId ?? _activeChapterId;
+    final paragraphId = _lastReported?.paragraphId ?? '';
     if (chapterId.isEmpty || paragraphId.isEmpty) return null;
     final paragraphs = _window?.paragraphsOf(chapterId);
     if (paragraphs == null || paragraphs.isEmpty) return null;
@@ -1142,6 +1208,8 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
         oldWidget.chapters != widget.chapters;
 
     if (sourceChanged) {
+      _retryPosition = null;
+      _enterFromEnd = false;
       final sameBook =
           oldWidget.feedId == widget.feedId &&
           oldWidget.bookId == widget.bookId;
@@ -1157,9 +1225,9 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
       if (!sameBook) _chapterComments?.clear();
       _activeChapterId = anchorId;
       _activeLocalPageIndex = 0;
-      if (sameBook && anchorId == _lastReportedChapterId) {
-        _pendingJumpParagraphId = _lastReportedParagraphId;
-        _pendingJumpCharOffset = _lastReportedCharOffset;
+      if (sameBook && anchorId == _lastReported?.chapterId) {
+        _pendingJumpParagraphId = _lastReported?.paragraphId ?? '';
+        _pendingJumpCharOffset = _lastReported?.charOffset ?? 0;
       }
       _window!.setChapters(widget.chapters, anchorId);
       _issueVerticalTarget(chapterId: anchorId);
@@ -1231,11 +1299,9 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
   /// Re-resolve the saved position after content re-flowed (settings or
   /// conversion change).
   void _restorePositionAfterReflow() {
-    final chapterId = _lastReportedChapterId.isNotEmpty
-        ? _lastReportedChapterId
-        : _activeChapterId;
-    final paragraphId = _lastReportedParagraphId;
-    final charOffset = _lastReportedCharOffset;
+    final chapterId = _lastReported?.chapterId ?? _activeChapterId;
+    final paragraphId = _lastReported?.paragraphId ?? '';
+    final charOffset = _lastReported?.charOffset ?? 0;
     _activeChapterId = chapterId;
     _pendingJumpParagraphId = paragraphId;
     _pendingJumpCharOffset = charOffset;
@@ -1246,9 +1312,7 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
   }
 
   void _switchMode(ReaderPageMode oldMode, ReaderPageMode newMode) {
-    final chapterId = _lastReportedChapterId.isNotEmpty
-        ? _lastReportedChapterId
-        : _activeChapterId;
+    final chapterId = _lastReported?.chapterId ?? _activeChapterId;
     _activeChapterId = chapterId;
 
     // If the window drifted away from the position (possible after long
@@ -1260,14 +1324,14 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
     if (newMode == ReaderPageMode.vertical) {
       _issueVerticalTarget(
         chapterId: chapterId,
-        paragraphId: _lastReportedParagraphId,
+        paragraphId: _lastReported?.paragraphId ?? '',
       );
     } else {
       // Switching into paged mode: the last reported char offset anchors the
       // target page (0 when coming from vertical mode, which does not track
       // character positions).
-      _pendingJumpParagraphId = _lastReportedParagraphId;
-      _pendingJumpCharOffset = _lastReportedCharOffset;
+      _pendingJumpParagraphId = _lastReported?.paragraphId ?? '';
+      _pendingJumpCharOffset = _lastReported?.charOffset ?? 0;
       _ensureBreaker();
       _resolveHorizontalPendingJump();
     }
@@ -1341,8 +1405,8 @@ class _ChapterContentManagerState extends State<ChapterContentManager> {
       paragraphSpacing: widget.paragraphSpacing,
       lineHeight: widget.lineHeight,
       contentPadding: widget.contentPadding,
-      onNextPage: _onHorizontalNextPage,
-      onPrevPage: _onHorizontalPrevPage,
+      onNextPage: () => _turnPage(1),
+      onPrevPage: () => _turnPage(-1),
       onToggleControls: widget.onToggleControls,
       onPageTurnStart: widget.onPageTurnStart,
       onRetryChapter: (chapterId) => window.retry(chapterId),

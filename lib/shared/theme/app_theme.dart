@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'fade_slide_page_transitions_builder.dart';
 
@@ -49,9 +49,6 @@ abstract final class LanghuanTheme {
   );
   static const BorderRadius borderRadiusLg = BorderRadius.all(
     Radius.circular(radiusLg),
-  );
-  static const BorderRadius borderRadiusXl = BorderRadius.all(
-    Radius.circular(radiusXl),
   );
 
   // ─── Light colour scheme ─────────────────────────────────────────────

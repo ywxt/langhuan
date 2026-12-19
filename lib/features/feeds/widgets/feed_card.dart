@@ -1,12 +1,12 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../domain/feed_models.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/widgets/configuration_list_card.dart';
 import '../../../shared/widgets/loading.dart';
 import '../../../src/rust/api/types.dart';
 import '../feed_providers.dart';
-import '../feed_service.dart';
 import 'feed_detail_sheet.dart';
 import 'feed_visuals.dart';
 

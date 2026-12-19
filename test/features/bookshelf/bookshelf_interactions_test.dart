@@ -1,21 +1,19 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:langhuan/domain/feed_models.dart';
 import 'package:langhuan/features/bookshelf/book_detail_page.dart';
 import 'package:langhuan/features/bookshelf/book_providers.dart';
 import 'package:langhuan/features/bookshelf/bookshelf_page.dart';
-import 'package:langhuan/features/bookshelf/bookshelf_operation.dart';
 import 'package:langhuan/features/bookshelf/bookshelf_provider.dart';
 import 'package:langhuan/features/bookshelf/reading_progress_provider.dart';
 import 'package:langhuan/features/bookshelf/widgets/book_cover.dart';
 import 'package:langhuan/features/bookshelf/widgets/book_cover_hero.dart';
 import 'package:langhuan/features/bookshelf/widgets/search_result_card.dart';
-import 'package:langhuan/features/feeds/feed_service.dart';
 import 'package:langhuan/l10n/app_localizations.dart';
 import 'package:langhuan/rust_init.dart';
 import 'package:langhuan/shared/widgets/cover_image.dart';
@@ -91,12 +89,7 @@ Widget _testApp(GoRouter router) {
     ],
     child: MaterialApp.router(
       routerConfig: router,
-      localizationsDelegates: const [
-        AppLocalizations.delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-      ],
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
     ),
   );
@@ -306,12 +299,7 @@ void main() {
           readingProgressProvider.overrideWith(_IdleProgressNotifier.new),
         ],
         child: const MaterialApp(
-          localizationsDelegates: [
-            AppLocalizations.delegate,
-            GlobalMaterialLocalizations.delegate,
-            GlobalWidgetsLocalizations.delegate,
-            GlobalCupertinoLocalizations.delegate,
-          ],
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: BookDetailPage(
             feedId: 'feed-1',
@@ -352,12 +340,7 @@ void main() {
           coverProvider.overrideWith((ref, key) async => null),
         ],
         child: const MaterialApp(
-          localizationsDelegates: [
-            AppLocalizations.delegate,
-            GlobalMaterialLocalizations.delegate,
-            GlobalWidgetsLocalizations.delegate,
-            GlobalCupertinoLocalizations.delegate,
-          ],
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: BookDetailPage(feedId: 'feed-1', bookId: 'book-1'),
         ),

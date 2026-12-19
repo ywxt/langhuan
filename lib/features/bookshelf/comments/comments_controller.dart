@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
-import '../../../src/rust/api/comments.dart';
+
+import '../../../data/reader_source.dart';
 import '../../../shared/utils/app_log.dart';
-import '../../feeds/feed_service.dart';
+import '../../../src/rust/api/comments.dart';
 
 /// UI-side ordering of the root comment thread. Sources keep sending pages
 /// in their own order; the panel re-sorts what has already arrived. Reply
@@ -26,7 +28,7 @@ class CommentsController extends ChangeNotifier {
     this.paragraphId,
     this.parentId,
   });
-  final FeedService service;
+  final ReaderSource service;
   final String feedId, bookId, chapterId;
   final String? paragraphId, parentId;
   final List<CommentItem> items = [];
@@ -191,7 +193,7 @@ class ChapterCommentsCache {
     required this.bookId,
   });
 
-  final FeedService service;
+  final ReaderSource service;
   final String feedId;
   final String bookId;
   final Map<String, CommentsController> _byChapterId = {};

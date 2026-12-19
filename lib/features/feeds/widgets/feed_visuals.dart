@@ -1,8 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../../../domain/feed_models.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../src/rust/api/types.dart';
-import '../feed_service.dart';
 
 /// Source initial shared by the list and detail sheet, with a subtle tonal
 /// gradient. Paused sources use neutral colours; load failures use error tones.

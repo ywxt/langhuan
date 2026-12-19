@@ -1,13 +1,13 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/theme/app_theme.dart';
 import '../../../shared/utils/errors.dart';
 import '../../../shared/widgets/loading.dart';
 import '../../../src/rust/api/types.dart' show VersionChange;
-import '../feed_service.dart';
+import '../feed_preview_model.dart';
 import 'feed_security_warning.dart';
 import 'script_audit_page.dart';
 
