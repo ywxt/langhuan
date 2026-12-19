@@ -1,7 +1,7 @@
 // ==Feed==
 // @id           org.eu.ywxt.langhuan.fanqie_app
 // @name         番茄小說（APP 直連）
-// @version      2.3.0
+// @version      2.3.1
 // @author       Langhuan
 // @description  番茄小說 APP 網關書源：匿名設備註冊後直連閱讀 API，VIP 章節全文解密，無需帳號；支持正文段落評論，章節段落附帶評論數角標。需要宿主提供存儲後端（langhuan:storage）
 // @base_url     https://reading.snssdk.com
@@ -73,16 +73,18 @@
 //
 // 書目      GET /reading/bookapi/*（reading 主機，x-argus 棧，7.0.x 參數）
 //           search/tab/v、detail/v、directory/all_items/v——2026-12 實測
-//           仍按舊棧放行，故書目三件套與評論維持 x-argus 配方不動。
+//           仍按舊棧放行，故書目三件套與激活維持 x-argus 配方不動。
 //
 // 段評      POST api5-normal-sinfonlineb.fqnovel.com/novel/commentapi/
 //           comment/list/{chapterId}/v1 與 reply/list/{commentId}/v1
-//           （評論中台主機，x-argus 棧，7.2.4.32 參數袋）。
-//           body 為 JSON 且參與簽名（X-SS-STUB），配方見下方「段評與回
-//           覆」註釋塊；不需要內容密鑰，僅需已註冊的設備。
+//           （評論中台主機，V5 棧，7.4.5.32 參數袋）。body 為 JSON 且參與
+//           簽名，配方見下方「段評與回覆」註釋塊；不需要內容密鑰，僅需
+//           已註冊的設備。2026-12-19 實測：comment/list 已與正文同批納入
+//           V5 風控，舊 x-argus 棧會得到 HTTP 200 + {"Code":110001,
+//           "Message":"未知异常"}；idea/list 亦一併改走 V5。
 //
 // 請求簽名（兩套並存，各守一段）：
-//   x-argus/x-ladon（書目、激活、評論）  argus：protobuf 字段表（見
+//   x-argus/x-ladon（書目、激活）  argus：protobuf 字段表（見
 //           buildArgusProtobuf）→ Simon128/256-ECB（密鑰 = SM3(signKey‖
 //           LOW_RAND‖HIGH_RAND‖signKey) 的 32 字節，低 64 位在前）→
 //           前置 8 字節 XOR 前綴後 data[i] ^= data[i%8]（i≥8）→ 整體反
@@ -92,8 +94,8 @@
 //           (random4‖aid))，明文 "ts-licenseId-aid"，輸出 random‖密文
 //           base64。簽名對 gzip 後的請求體字節計算（X-SS-STUB 為其 md5
 //           hex）。
-//   x-medusa v5（密鑰註冊、正文）  app 7.4.5.32 的離線簽名器（增強分支
-//           2026-12-17 真機抓包 + 服務端 oracle 驗證）：f13 =
+//   x-medusa v5（密鑰註冊、正文、段評）  app 7.4.5.32 的離線簽名器（增
+//           強分支 2026-12-17 真機抓包 + 服務端 oracle 驗證）：f13 =
 //           hash_f13_v5(sm3(query), md5(body), ts)（僅 gate==12 分支），
 //           gate = branch_iv(sm3(query), md5(body), ts) & 15，客戶端重
 //           試 _rticket 直到 gate==12；x-medusa 是自定義流密碼（xmxor +
@@ -2033,8 +2035,8 @@ function applyIdeaCounts(items, data) {
 //      齊。
 // POST {COMMENT_BASE}/novel/commentapi/reply/list/{commentId}/v1
 //      回覆列表：comment_source=502，group_id 仍是章節 ID。
-// 兩者 body 均爲 JSON，簽名復用 signHeaders(url, body)（X-SS-STUB 爲
-// body 的 md5）。段評響應的條目在 data.data_list[i].comment（內容在
+// 兩者 body 均爲 JSON，與正文同走 V5 簽名（x-medusa 三頭，簽名即體字
+// 節）。段評響應的條目在 data.data_list[i].comment（內容在
 // .common、計數在 .stat 內部），回覆響應在 data.reply_list[i]（外層
 // 鍵爲大寫 Common，reply_id 爲主鍵）；分頁統一在 data.common_list_info
 // （cursor 是純數字字符串 offset，has_more 決定是否有下一頁）。
@@ -2042,52 +2044,21 @@ function applyIdeaCounts(items, data) {
 const COMMENT_COUNT = 20;
 const REPLY_COUNT = 10;
 
-// 評論請求的設備參數袋（fqapp 的 reading724Params，7.2.4.32 版本）。
-// 型號字段是官方客戶端的硬編碼值，與註冊設備不同型號亦可用：簽名輸入
-// 只有查詢串與請求體字節，不含這些字段。
-function commentQuery() {
-  const device = currentDevice();
-  return encodeQuery([
-    ["iid", device.install_id],
-    ["device_id", device.device_id],
-    ["ac", "wifi"],
-    ["channel", "xiaomi_1967_64"],
-    ["aid", AID],
-    ["app_name", "novelapp"],
-    ["version_code", "72432"],
-    ["version_name", "7.2.4.32"],
-    ["device_platform", "android"],
-    ["os", "android"],
-    ["ssmix", "a"],
-    ["device_type", "25053RT47C"],
-    ["device_brand", "Redmi"],
-    ["language", "zh"],
-    ["os_api", "36"],
-    ["os_version", "16"],
-    ["manifest_version_code", "72432"],
-    ["resolution", "1280*2620"],
-    ["dpi", "520"],
-    ["update_version_code", "72432"],
-    ["host_abi", "arm64-v8a"],
-    ["dragon_device_type", "phone"],
-    ["pv_player", "72432"],
-    ["compliance_status", "0"],
-    ["need_personal_recommend", "1"],
-    ["player_so_load", "1"],
-    ["is_android_pad_screen", "0"],
-    ["rom_version", "miui_V816_OS3.0.9.0.WOLCNXM"],
-  ]);
-}
 
 function commentPostStep(path, body, businessState) {
-  const url = `${COMMENT_BASE}${path}?${commentQuery()}`;
-  const bodyBytes = utf8(JSON.stringify(body));
-  const headers = signHeaders(url, bodyBytes);
-  headers["User-Agent"] = APP_USER_AGENT;
+  const device = currentDevice();
+  const signed = signV5Request(path, null, utf8(JSON.stringify(body)), device);
+  const headers = signed.headers;
+  headers["User-Agent"] = appV5UserAgent(device.profile);
   headers["Content-Type"] = "application/json; charset=utf-8";
   return {
     type: "request",
-    request: { url, method: "POST", headers, body: bodyBytes },
+    request: {
+      url: `${COMMENT_BASE}${path}?${signed.query}`,
+      method: "POST",
+      headers,
+      body: signed.body,
+    },
     next_state: businessState,
   };
 }
@@ -2308,11 +2279,7 @@ function comments(event) {
   }
   const page = parseCommentItems(json);
   if (page == null) {
-    // TEMP-DIAG: live 排障用。
-    const text = bodyText(response);
-    return FeedError.sourceUnavailable(
-      `番茄評論回應缺少數據（HTTP ${response.status}，body=${text.slice(0, 400)}）`,
-    );
+    return FeedError.sourceUnavailable("番茄評論回應缺少數據");
   }
   return {
     type: "complete",

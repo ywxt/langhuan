@@ -107,14 +107,8 @@ fn load_script_for_server(server: &ServerGuard) -> String {
         )
         .replace("// @access_domain log.snssdk.com", "")
         .replace("// @access_domain fanqienovel.com", "")
-        .replace(
-            "// @access_domain api5-normal-sinfonlinea.fqnovel.com",
-            "",
-        )
-        .replace(
-            "// @access_domain api5-normal-sinfonlineb.fqnovel.com",
-            "",
-        )
+        .replace("// @access_domain api5-normal-sinfonlinea.fqnovel.com", "")
+        .replace("// @access_domain api5-normal-sinfonlineb.fqnovel.com", "")
 }
 
 fn aes_cbc_encrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Vec<u8> {
@@ -647,11 +641,9 @@ async fn app_flow_paragraph_comments_and_replies() {
     let first = server
         .mock("POST", list_path.as_str())
         .match_query(mockito::Matcher::Any)
-        .match_header("x-argus", mockito::Matcher::Regex(".+".into()))
-        .match_header(
-            "x-ss-stub",
-            mockito::Matcher::Regex(r"^[0-9a-f]{32}$".into()),
-        )
+        .match_header("x-medusa", mockito::Matcher::Regex(".+".into()))
+        .match_header("x-helios", mockito::Matcher::Regex(".+".into()))
+        .match_header("x-khronos", mockito::Matcher::Regex(r"^\d+$".into()))
         .match_header("content-type", "application/json; charset=utf-8")
         .match_body(mockito::Matcher::PartialJson(json!({
             "business_param": {
@@ -842,11 +834,9 @@ async fn app_flow_paragraphs_carry_idea_comment_counts() {
     let idea = server
         .mock("POST", idea_path.as_str())
         .match_query(mockito::Matcher::Any)
-        .match_header("x-argus", mockito::Matcher::Regex(".+".into()))
-        .match_header(
-            "x-ss-stub",
-            mockito::Matcher::Regex(r"^[0-9a-f]{32}$".into()),
-        )
+        .match_header("x-medusa", mockito::Matcher::Regex(".+".into()))
+        .match_header("x-helios", mockito::Matcher::Regex(".+".into()))
+        .match_header("x-khronos", mockito::Matcher::Regex(r"^\d+$".into()))
         .match_header("content-type", "application/json; charset=utf-8")
         .match_body(mockito::Matcher::PartialJson(json!({
             "chapter_id": CHAPTER_ID,
@@ -1241,59 +1231,6 @@ async fn live_comment_model_dump() {
         );
     }
     println!("== raw commentapi response bodies ==");
-    for entry in &trace {
-        if entry.url.contains("commentapi") {
-            println!("--- {} {} -> {:?}", entry.method, entry.url, entry.status);
-            println!("{}", entry.body_preview.as_deref().unwrap_or("<none>"));
-        }
-    }
-}
-
-// TEMP-PROBE: HEAD 版腳本 + 生產設備，直接調評論（遷移後刪除）。
-#[tokio::test]
-#[ignore = "temporary probe"]
-async fn live_comment_probe_head_script() {
-    use langhuan::feed::comments::CommentsQuery;
-    use langhuan::trace::TraceRecorder;
-
-    const FEED_ID: &str = "org.eu.ywxt.langhuan.fanqie_app";
-    let home = std::env::var("HOME").expect("HOME");
-    let db_path = format!("{home}/.local/share/org.eu.ywxt.langhuan/langhuan.db");
-    let conn = tokio_rusqlite::rusqlite::Connection::open_with_flags(
-        &db_path,
-        tokio_rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .expect("open db");
-    let mut stmt = conn
-        .prepare("SELECT key, value FROM feed_storage WHERE feed_id = ?1")
-        .expect("prepare");
-    let rows: Vec<(String, String)> = stmt
-        .query_map([FEED_ID], |row| Ok((row.get(0)?, row.get(1)?)))
-        .expect("query")
-        .collect::<std::result::Result<_, _>>()
-        .expect("read");
-    let storage = MemoryStorage::default();
-    for (key, value) in rows {
-        let value: Value = serde_json::from_str(&value).expect("json");
-        storage.set(FEED_ID, &key, value).expect("preload");
-    }
-    let script = std::fs::read_to_string("/tmp/opencode/fanqie-head.js").expect("head script");
-    let engine = ScriptEngine::new().with_storage(Arc::new(storage) as SharedStorageHandler);
-    let feed = engine.load_script(&script).await.expect("load failed");
-
-    let recorder = TraceRecorder::new();
-    let query = CommentsQuery {
-        book_id: "7287726057069743138".to_owned(),
-        chapter_id: "7287726575305359906".to_owned(),
-        paragraph_id: Some("0".to_owned()),
-        parent_id: None,
-    };
-    let page = recorder
-        .scope(feed.comments_page(&query, Value::Null))
-        .await
-        .expect("HEAD script comment page");
-    let (trace, _) = recorder.finish();
-    println!("HEAD 腳本評論數: {}", page.items.len());
     for entry in &trace {
         if entry.url.contains("commentapi") {
             println!("--- {} {} -> {:?}", entry.method, entry.url, entry.status);
