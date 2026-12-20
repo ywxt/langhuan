@@ -172,7 +172,7 @@ fn check_limit<'js>(ctx: &Ctx<'js>, length: usize, label: &str) -> JsResult<()> 
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "js-encoding"))]
 mod tests {
     use crate::script::js::sandbox::Sandbox;
     use std::time::Duration;

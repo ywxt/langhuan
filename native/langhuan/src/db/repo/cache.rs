@@ -26,7 +26,7 @@
 
 use super::Repo;
 use tokio_rusqlite::rusqlite::types::{
-    FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef,
+    Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef,
 };
 
 use crate::error::{Error, Result};
@@ -91,10 +91,8 @@ impl FromSql for CoverState {
 }
 
 impl ToSql for CoverState {
-    fn to_sql(&self) -> tokio_rusqlite::rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::Borrowed(ValueRef::Text(
-            self.as_str().as_bytes(),
-        )))
+    fn to_sql(&self, dest: Assign<'_>) -> tokio_rusqlite::rusqlite::Result<()> {
+        self.as_str().to_sql(dest)
     }
 }
 

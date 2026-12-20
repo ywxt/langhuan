@@ -47,6 +47,7 @@ pub trait FeedComments: Send + Sync {
     ) -> impl Future<Output = crate::error::Result<CommentPage>> + Send;
 }
 
+#[cfg(feature = "quickjs")]
 impl FeedComments for crate::script::js::JsFeed {
     fn comment_support(&self) -> (bool, bool) {
         self.comment_support()

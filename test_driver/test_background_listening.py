@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run real Android TTS with the app backgrounded and screen off.
 
-Usage: python3 dev/test_background_listening.py --device ANDROID_SERIAL
+Usage: python3 test_driver/test_background_listening.py --device ANDROID_SERIAL
 The device must be unlocked and have a working system TTS voice.
 Logs and the foreground-service snapshot are retained under /tmp.
 """

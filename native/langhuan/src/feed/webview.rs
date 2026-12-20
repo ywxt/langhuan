@@ -57,5 +57,5 @@ pub trait WebviewHandler: Send + Sync {
     fn open(&self, request: WebviewRequest) -> WebviewFuture;
 }
 
-/// Shared handler handle used by [`crate::script::js`] internals.
+/// Shared handler handle used by script-backed feeds.
 pub type SharedWebviewHandler = Arc<dyn WebviewHandler>;

@@ -379,16 +379,13 @@ pub(super) fn copy_bytes(
     Ok(bytes.to_vec())
 }
 
-pub fn bounded_bytes<'js>(
-    ctx: &Ctx<'js>,
-    data: &TypedArray<'js, u8>,
-    limit: usize,
-) -> rquickjs::Result<Vec<u8>> {
-    copy_bytes(data, limit).map_err(|msg| rquickjs::Exception::throw_message(ctx, msg))
-}
-
+#[cfg(any(
+    feature = "js-crypto",
+    feature = "js-encoding",
+    feature = "js-protobuf"
+))]
 pub fn typed_bytes<'js>(ctx: &Ctx<'js>, data: &TypedArray<'js, u8>) -> rquickjs::Result<Vec<u8>> {
-    bounded_bytes(ctx, data, usize::MAX)
+    copy_bytes(data, usize::MAX).map_err(|msg| rquickjs::Exception::throw_message(ctx, msg))
 }
 
 #[cfg(test)]

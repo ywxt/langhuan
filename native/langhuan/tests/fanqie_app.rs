@@ -14,7 +14,7 @@
 //! Network-facing URLs in the script are rewritten to the mock server and
 //! the allowlist is restricted to localhost, mirroring `tests/fanqie.rs`.
 
-use aes::cipher::{BlockEncryptMut, KeyIvInit, block_padding::Pkcs7};
+use aes::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
 use langhuan::error::Result;
 use langhuan::feed::{Feed, SharedStorageHandler, StorageHandler};
 use langhuan::script::runtime::ScriptEngine;
@@ -112,7 +112,9 @@ fn load_script_for_server(server: &ServerGuard) -> String {
 }
 
 fn aes_cbc_encrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Vec<u8> {
-    Aes128CbcEnc::new(key.into(), iv.into()).encrypt_padded_vec_mut::<Pkcs7>(data)
+    Aes128CbcEnc::new_from_slices(key, iv)
+        .unwrap()
+        .encrypt_padded_vec::<Pkcs7>(data)
 }
 
 fn gzip(data: &[u8]) -> Vec<u8> {

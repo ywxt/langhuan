@@ -7,7 +7,7 @@
 //! every disposable compute realm.
 
 use aes::cipher::block_padding::{NoPadding, Pkcs7};
-use aes::cipher::{BlockDecryptMut, BlockEncryptMut, KeyInit, KeyIvInit, StreamCipher};
+use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyInit, KeyIvInit, StreamCipher};
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::{DeflateEncoder, GzEncoder};
@@ -203,7 +203,7 @@ fn hmac_of<M>(key: &[u8], data: &[u8]) -> Vec<u8>
 where
     M: Mac + KeyInit,
 {
-    let mut mac = <M as Mac>::new_from_slice(key).expect("HMAC accepts any key length");
+    let mut mac = M::new_from_slice(key).expect("HMAC accepts any key length");
     mac.update(data);
     mac.finalize().into_bytes().to_vec()
 }
@@ -336,14 +336,14 @@ fn cbc_run(
         ($ctor:ty, $pad:ty) => {{
             let cipher = <$ctor as KeyIvInit>::new_from_slices(key, iv)
                 .map_err(|_| "invalid key or iv length".to_owned())?;
-            Ok(cipher.encrypt_padded_vec_mut::<$pad>(data))
+            Ok(cipher.encrypt_padded_vec::<$pad>(data))
         }};
     }
     macro_rules! dec {
         ($ctor:ty, $pad:ty) => {{
             let cipher = <$ctor as KeyIvInit>::new_from_slices(key, iv)
                 .map_err(|_| "invalid key or iv length".to_owned())?;
-            cipher.decrypt_padded_vec_mut::<$pad>(data).map_err(|_| {
+            cipher.decrypt_padded_vec::<$pad>(data).map_err(|_| {
                 "decryption failed (wrong key/iv, corrupted data, or bad padding)".to_owned()
             })
         }};
@@ -370,14 +370,14 @@ fn ecb_run(op: Op, key: &[u8], data: &[u8], padding: Padding) -> Result<Vec<u8>,
         ($ctor:ty, $pad:ty) => {{
             let cipher = <$ctor as KeyInit>::new_from_slice(key)
                 .map_err(|_| "invalid key length".to_owned())?;
-            Ok(cipher.encrypt_padded_vec_mut::<$pad>(data))
+            Ok(cipher.encrypt_padded_vec::<$pad>(data))
         }};
     }
     macro_rules! dec {
         ($ctor:ty, $pad:ty) => {{
             let cipher = <$ctor as KeyInit>::new_from_slice(key)
                 .map_err(|_| "invalid key length".to_owned())?;
-            cipher.decrypt_padded_vec_mut::<$pad>(data).map_err(|_| {
+            cipher.decrypt_padded_vec::<$pad>(data).map_err(|_| {
                 "decryption failed (wrong key, corrupted data, or bad padding)".to_owned()
             })
         }};
@@ -423,7 +423,9 @@ fn gcm_run(op: Op, key: &[u8], iv: &[u8], data: &[u8], aad: &[u8]) -> Result<Vec
         ($ctor:ty) => {{
             let cipher = <$ctor as KeyInit>::new_from_slice(key)
                 .map_err(|_| "invalid key length".to_owned())?;
-            let nonce = aes_gcm::aead::generic_array::GenericArray::from_slice(iv);
+            let nonce = iv
+                .try_into()
+                .map_err(|_| "iv must be 12 bytes for gcm".to_owned())?;
             let payload = Payload { msg: data, aad };
             match op {
                 Op::Encrypt => cipher
@@ -778,6 +780,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "js-encoding")]
     #[test]
     fn sm3_and_signing_ciphers_round_trip_through_the_realm() {
         let mut sandbox = Sandbox::new(Duration::from_secs(5)).unwrap();
@@ -926,6 +929,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "js-encoding")]
     #[test]
     fn aes_round_trips_options_through_the_realm() {
         let mut sandbox = Sandbox::new(Duration::from_secs(5)).unwrap();

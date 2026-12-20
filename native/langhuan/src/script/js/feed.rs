@@ -18,7 +18,7 @@ use super::sandbox::{JsFunction, JsObject, Sandbox};
 use crate::error::{Error, ExpectedErrorCode, Result};
 use crate::feed::{
     AuthEntry, AuthInfo, AuthPageContext, AuthStatus, Feed, FeedAuthFlow, FeedMeta, FeedStream,
-    SharedStorageHandler, SharedWebviewHandler, WebviewRequest,
+    SharedWebviewHandler, WebviewRequest,
 };
 use crate::http::{FeedClient, HttpRequest, HttpResponse, domain_allowed};
 use crate::model::{BookInfo, ChapterInfo, Page, Paragraph, RawParagraph, SearchResult};
@@ -452,11 +452,12 @@ impl JsFeed {
         source: String,
         meta: FeedMeta,
         client: FeedClient,
-        storage: Option<SharedStorageHandler>,
+        #[cfg(feature = "js-storage")] storage: Option<crate::feed::SharedStorageHandler>,
     ) -> Result<Self> {
         let meta_json =
             serde_json::to_string(&meta).map_err(|error| Error::javascript(error.to_string()))?;
         let mut sandbox = Sandbox::new(SCRIPT_TIMEOUT)?;
+        #[cfg(feature = "js-storage")]
         if let Some(handler) = storage {
             sandbox.install_storage(handler, &meta.id)?;
         }

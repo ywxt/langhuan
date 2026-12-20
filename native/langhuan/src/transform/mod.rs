@@ -12,6 +12,7 @@
 //! (e.g. OpenCC dictionaries) should be shared via `Arc` or lazy statics.
 
 pub mod dedup_title;
+#[cfg(feature = "opencc")]
 pub mod opencc;
 pub mod regex;
 pub mod text_indent;

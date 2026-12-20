@@ -1,4 +1,5 @@
 use crate::error::Result;
+#[cfg(feature = "js-storage")]
 use crate::feed::SharedStorageHandler;
 use crate::http::FeedClient;
 use crate::script::feed::ScriptFeed;
@@ -12,14 +13,19 @@ use crate::script::meta;
 /// holds no client state.
 #[derive(Clone)]
 pub struct ScriptEngine {
+    #[cfg(feature = "js-storage")]
     storage: Option<SharedStorageHandler>,
 }
 
 impl ScriptEngine {
     pub fn new() -> Self {
-        Self { storage: None }
+        Self {
+            #[cfg(feature = "js-storage")]
+            storage: None,
+        }
     }
 
+    #[cfg(feature = "js-storage")]
     /// Install a per-feed storage backend for the feeds this engine loads;
     /// feeds may then `import { storage } from "langhuan:storage"`.
     pub fn with_storage(mut self, storage: SharedStorageHandler) -> Self {
@@ -65,6 +71,7 @@ impl ScriptEngine {
             script[body_offset..].to_owned(),
             feed_meta,
             client,
+            #[cfg(feature = "js-storage")]
             self.storage.clone(),
         )
     }
@@ -83,11 +90,12 @@ mod tests {
     use serde_json::Value;
 
     use crate::error::{Error, ExpectedErrorCode, ScriptError};
-    use crate::feed::storage::MemoryStorage;
     use crate::feed::{
-        CookieEntry, Feed, FeedAuthFlow, StorageHandler, WebviewFuture, WebviewHandler,
-        WebviewRequest, WebviewSnapshot,
+        CookieEntry, Feed, FeedAuthFlow, WebviewFuture, WebviewHandler, WebviewRequest,
+        WebviewSnapshot,
     };
+    #[cfg(feature = "js-storage")]
+    use crate::feed::{StorageHandler, storage::MemoryStorage};
     use tokio_stream::StreamExt as _;
 
     use super::*;
@@ -319,6 +327,7 @@ mod tests {
         assert!(error.to_string().contains("control characters"));
     }
 
+    #[cfg(feature = "js-encoding")]
     #[tokio::test]
     async fn reducer_and_request_patch_share_one_operation_descriptor() {
         let mut server = mockito::Server::new_async().await;
@@ -419,6 +428,7 @@ mod tests {
         assert_eq!(book.title, "ok");
     }
 
+    #[cfg(feature = "js-encoding")]
     #[tokio::test]
     async fn request_body_can_carry_bytes() {
         let mut server = mockito::Server::new_async().await;
@@ -1232,6 +1242,7 @@ mod tests {
 
     /// A feed that stores its "device" in `search`, reads it in `bookInfo`,
     /// and deletes it in `chapters`.
+    #[cfg(feature = "js-storage")]
     const STORAGE_FEED: &str = r#"
       import { storage } from "langhuan:storage";
       const empty = () => ({ type: "complete", result: [] });
@@ -1250,6 +1261,7 @@ mod tests {
       export default { search, bookInfo, chapters, paragraphs: empty };
     "#;
 
+    #[cfg(feature = "js-storage")]
     #[tokio::test]
     async fn storage_round_trips_persists_and_isolates_feeds() {
         let engine = ScriptEngine::new().with_storage(Arc::new(MemoryStorage::default()) as _);
@@ -1282,6 +1294,7 @@ mod tests {
         assert_eq!(other.book_info("1").await.unwrap().title, "none");
     }
 
+    #[cfg(feature = "js-storage")]
     #[tokio::test]
     async fn storage_module_fails_to_load_without_a_backend() {
         let error = ScriptEngine::new()
@@ -1294,6 +1307,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "js-storage")]
     #[tokio::test]
     async fn storage_handler_errors_reach_the_operation() {
         struct FailingStorage;
@@ -1321,6 +1335,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "js-storage")]
     #[tokio::test]
     async fn storage_rejects_bad_keys_undefined_values_and_bytes() {
         let body = r#"
@@ -1388,6 +1403,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "js-storage")]
     #[tokio::test]
     async fn storage_wiring_global_is_swept_after_load() {
         let body = r#"
@@ -1410,6 +1426,13 @@ mod tests {
         assert_eq!(feed.book_info("1").await.unwrap().title, "undefined:1");
     }
 
+    #[cfg(all(
+        feature = "js-storage",
+        feature = "js-encoding",
+        feature = "js-crypto",
+        feature = "js-html",
+        feature = "js-protobuf"
+    ))]
     /// Every checked-in book source must load: schema header, module
     /// imports, and the exported handler contract. `fanqie-app.js` imports
     /// `langhuan:storage`, so it needs an engine with a backend installed.

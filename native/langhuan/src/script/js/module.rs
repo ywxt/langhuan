@@ -18,11 +18,13 @@ use rquickjs::module::ModuleDef;
 use rquickjs::{Ctx, Function, Module, Object, Result as JsResult};
 
 /// A function namespace under construction, exported as one module member.
+#[cfg(any(feature = "js-encoding", feature = "js-crypto", feature = "js-html"))]
 pub(super) struct Namespace<'js> {
     ctx: Ctx<'js>,
     object: Object<'js>,
 }
 
+#[cfg(any(feature = "js-encoding", feature = "js-crypto", feature = "js-html"))]
 impl<'js> Namespace<'js> {
     /// Start a namespace object.
     pub(super) fn new(ctx: &Ctx<'js>) -> JsResult<Self> {
@@ -49,6 +51,7 @@ impl<'js> Namespace<'js> {
 
 /// Wrap a constructor function, callable with `new`; `function` builds the
 /// instance object.
+#[cfg(any(feature = "js-encoding", feature = "js-protobuf"))]
 pub(super) fn constructor<'js, P, F>(ctx: &Ctx<'js>, function: F) -> JsResult<Function<'js>>
 where
     F: IntoJsFunc<'js, P> + 'js,

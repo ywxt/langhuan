@@ -38,7 +38,6 @@ There are two profiles:
 | `langhuan:encoding` | Yes | Yes |
 | `langhuan:crypto` | Yes | Yes |
 | `langhuan:protobuf` | Yes | Yes |
-| `langhuan:wasm` | Yes | No |
 | `langhuan:html` | Yes | No |
 | `langhuan:storage` | When host backend exists | No |
 | Authentication/session state | Only the bounded `event.auth` value | No |
@@ -55,16 +54,6 @@ programs, supplies one copied `input` value, copies out the final default
 export, and destroys the realm. Dynamic compilation can exist inside this
 disposable realm, but it still has no HTML, storage, source object, credentials,
 network, filesystem, or native bridge.
-
-## WebAssembly
-
-A feed may invoke [a Wasm transform](api-reference.md#langhuanwasm)
-synchronously. Each call has an independent store without imports, WASI
-or callbacks into JavaScript. Module validation and compilation run on the
-host. The start function, allocator and transform share one fuel budget.
-Fuel is an interpreter cost unit, not a wall-clock deadline. Native allocations
-are separate from the QuickJS heap. The linear memory limit does not cap
-compiled code or other interpreter overhead.
 
 ## Compute example
 
@@ -114,11 +103,6 @@ The operation can remain parked while the user interacts.
 
 | Resource | Limit |
 | --- | ---: |
-| Wasm binary / distinct binaries per feed | 512 KiB / 4 |
-| Wasm load and call attempts combined per JS entry | 16 |
-| Wasm input / output | 4 MiB each |
-| Wasm memory / tables per instance | 1 memory up to 8 MiB / 1 table up to 4096 elements |
-| Wasm fuel / recursion depth per call | 5,000,000 / 256 |
 | Structured value depth / nodes per conversion | 64 / 262,144 |
 | QuickJS heap per realm | 32 MiB |
 | QuickJS stack | 1 MiB |

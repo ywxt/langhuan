@@ -6,6 +6,7 @@ pub mod hash;
 pub mod http;
 pub mod model;
 pub mod script;
+#[cfg(feature = "quickjs")]
 pub mod step_trace;
 pub mod trace;
 pub mod transform;

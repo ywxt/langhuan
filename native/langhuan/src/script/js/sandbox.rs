@@ -7,12 +7,8 @@ use rquickjs::{
 };
 
 use super::bridge::{FromReturn, JsData, MAX_BRIDGE_BYTES};
-use super::crypto;
-use super::encoding;
-use super::html;
-use super::protobuf;
-use super::storage;
 use crate::error::{Error, Result};
+#[cfg(feature = "js-storage")]
 use crate::feed::storage::SharedStorageHandler;
 use rquickjs::function::{Flat, IntoArgs, This};
 
@@ -180,12 +176,15 @@ impl Sandbox {
         let context = Context::full(&runtime).map_err(sandbox_error)?;
         context.with(|ctx| {
             catch_js(&ctx, |ctx| {
-                encoding::declare(ctx)?;
-                crypto::declare(ctx)?;
-                protobuf::declare(ctx)?;
+                #[cfg(feature = "js-encoding")]
+                super::encoding::declare(ctx)?;
+                #[cfg(feature = "js-crypto")]
+                super::crypto::declare(ctx)?;
+                #[cfg(feature = "js-protobuf")]
+                super::protobuf::declare(ctx)?;
                 if matches!(profile, SandboxProfile::Feed) {
-                    html::declare(ctx)?;
-                    super::wasm::declare(ctx)?;
+                    #[cfg(feature = "js-html")]
+                    super::html::declare(ctx)?;
                     disable_dynamic_compilation(ctx)?;
                 }
                 Ok(())
@@ -199,6 +198,7 @@ impl Sandbox {
         })
     }
 
+    #[cfg(feature = "js-storage")]
     /// Declare `langhuan:storage` and wire the per-feed backend for it.
     ///
     /// Only called for feeds whose host installed a backend; feeds without
@@ -209,10 +209,10 @@ impl Sandbox {
         handler: SharedStorageHandler,
         feed_id: &str,
     ) -> Result<()> {
-        self.enter(|ctx| storage::install(ctx, handler, feed_id))
+        self.enter(|ctx| super::storage::install(ctx, handler, feed_id))
     }
 
-    /// A single boundary for deadlines, per-turn native budgets and exceptions.
+    /// A single boundary for deadlines and exceptions.
     fn enter<T>(&self, run: impl for<'js> FnOnce(&Ctx<'js>) -> rquickjs::Result<T>) -> Result<T> {
         self.context.with(|ctx| {
             *self
@@ -220,7 +220,6 @@ impl Sandbox {
                 .lock()
                 .map_err(|_| Error::javascript("QuickJS deadline lock poisoned"))? =
                 Instant::now() + self.timeout;
-            super::wasm::reset_budget(&ctx);
             catch_js(&ctx, run)
         })
     }
@@ -430,6 +429,7 @@ mod tests {
         .unwrap();
     }
 
+    #[cfg(feature = "js-encoding")]
     #[test]
     fn encoding_is_available_in_the_feed_realm() {
         let mut sandbox = Sandbox::new(Duration::from_secs(5)).unwrap();
@@ -449,6 +449,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "js-encoding")]
     #[test]
     fn encoding_decodes_text_and_converts_bytes() {
         let mut sandbox = Sandbox::new(Duration::from_secs(5)).unwrap();
@@ -472,6 +473,8 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "js-crypto")]
+    #[cfg(feature = "js-encoding")]
     #[test]
     fn crypto_and_compression_work_from_javascript() {
         let mut sandbox = Sandbox::new(Duration::from_secs(5)).unwrap();
@@ -507,6 +510,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "js-encoding")]
     #[test]
     fn compute_realm_has_the_host_byte_utilities() {
         let result = Sandbox::compute(
@@ -529,6 +533,30 @@ mod tests {
                 r#"{"decoder":"function","encoder":"function","bytes":"object"}"#.to_owned()
             )
         );
+    }
+
+    #[test]
+    fn exported_modules_follow_the_build_features() {
+        let mut sandbox = Sandbox::new(Duration::from_secs(5)).unwrap();
+        for (module, enabled) in [
+            ("encoding", cfg!(feature = "js-encoding")),
+            ("crypto", cfg!(feature = "js-crypto")),
+            ("protobuf", cfg!(feature = "js-protobuf")),
+            ("html", cfg!(feature = "js-html")),
+        ] {
+            let code = format!(r#"import "langhuan:{module}"; export default "ok";"#);
+            let result = sandbox.eval_module_json(&code);
+            if enabled {
+                assert_eq!(result.unwrap(), "ok");
+            } else {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains(&format!("langhuan:{module}"))
+                );
+            }
+        }
     }
 
     #[test]
@@ -725,6 +753,7 @@ mod tests {
         assert!(result.contains("登錄尚未完成"));
     }
 
+    #[cfg(feature = "js-html")]
     #[test]
     fn html_module_is_available_in_the_feed_realm() {
         let result = Sandbox::new(Duration::from_secs(5))

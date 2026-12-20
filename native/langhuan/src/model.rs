@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 // Paginated result (internal implementation detail)
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "quickjs")]
 /// A page of results with an opaque cursor for fetching the next page.
 ///
 /// This type is used internally by script feeds to drive pagination. Callers
@@ -217,6 +218,7 @@ impl Paragraph {
 // Raw paragraph (for script deserialization with optional id)
 // ---------------------------------------------------------------------------
 
+#[cfg(any(test, feature = "quickjs"))]
 /// Intermediate representation used when deserializing script paragraphs.
 /// The `id` field is optional here — the host assigns a [`ParagraphId::Index`]
 /// when the script omits it.
@@ -248,6 +250,7 @@ pub(crate) enum RawParagraph {
     },
 }
 
+#[cfg(any(test, feature = "quickjs"))]
 impl RawParagraph {
     /// Convert to a [`Paragraph`], using the given `index` as fallback ID
     /// when the script did not provide one.
