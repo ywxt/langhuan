@@ -155,21 +155,28 @@ class ListeningController extends ChangeNotifier {
       status = ListeningStatus.loading;
       error = null;
       notifyListeners();
-      if (voices.isEmpty || voicesError != null || _voiceLoad != null) {
-        await loadVoices();
-      }
+      // Voice discovery, audio-session setup, progress restore and chapter
+      // loading are independent. Start them together so the first utterance
+      // waits only for the slowest required dependency.
+      final voiceFuture =
+          voices.isEmpty || voicesError != null || _voiceLoad != null
+          ? loadVoices()
+          : Future<void>.value();
+      final playbackFuture = preparePlayback?.call() ?? Future<void>.value();
+      final progressFuture = chapterId.isEmpty
+          ? _service.getReadingProgress(feedId: feedId, bookId: bookId)
+          : Future<ReadingProgressModel?>.value();
+      final chaptersFuture = _service.chapters(feedId: feedId, bookId: bookId);
+      await Future.wait<Object?>([
+        voiceFuture,
+        playbackFuture,
+        progressFuture,
+        chaptersFuture,
+      ]);
       if (generation != _generation) return;
       if (voicesError case final failure?) throw failure;
-      await preparePlayback?.call();
-      if (generation != _generation) return;
-      // Reading progress and the chapter list are independent — fetch both
-      // in parallel so first sound only waits for the slower of the two.
-      final (saved, chapters) = await (
-        chapterId.isEmpty
-            ? _service.getReadingProgress(feedId: feedId, bookId: bookId)
-            : Future<ReadingProgressModel?>.value(),
-        _service.chapters(feedId: feedId, bookId: bookId),
-      ).wait;
+      final saved = await progressFuture;
+      final chapters = await chaptersFuture;
       if (generation != _generation) return;
       if (saved != null) {
         this.chapterId = saved.chapterId;
