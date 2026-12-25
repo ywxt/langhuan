@@ -12,7 +12,7 @@ use std::sync::Arc;
 use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value as JsValue};
 
-use super::bridge::{JsData, js_to_json};
+use super::bridge::{Decoder, JsData};
 use super::module::{declare_module, set_function};
 use crate::feed::SharedStorageHandler;
 
@@ -94,14 +94,9 @@ fn backend<'js>(
         move |ctx: Ctx<'js>, key: String, value: JsValue<'js>| -> JsResult<()> {
             let (feed_id, handler) = &set;
             validate_key(&ctx, &key, "storage.set")?;
-            let value = js_to_json(&value)
-                .map_err(|error| Exception::throw_message(&ctx, &error.to_string()))?;
-            let Some(value) = value else {
-                return Err(Exception::throw_message(
-                    &ctx,
-                    "storage.set: `value` must not be undefined",
-                ));
-            };
+            let value = Decoder::json(&value).map_err(|error| {
+                Exception::throw_message(&ctx, &format!("storage.set: {error}"))
+            })?;
             handler
                 .set(feed_id, &key, value)
                 .map_err(|error| Exception::throw_message(&ctx, &error.to_string()))

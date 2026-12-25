@@ -3,53 +3,12 @@
 //! through the rquickjs [`IntoJs`] trait, so no JSON round trip stands
 //! between host data and the script that consumes it.
 
-use rquickjs::{Array, Ctx, IntoJs, Object, Persistent, Value as JsValue};
+use rquickjs::{Array, Ctx, IntoJs, Object, Value as JsValue};
 use serde_json::Value;
 
-use super::convert::{JsData, bytes_to_u8array};
+use super::convert::JsData;
 use crate::feed::{AuthPageContext, CookieEntry, WebviewSnapshot};
 use crate::http::{HttpRequest, HttpResponse};
-
-// ---------------------------------------------------------------------------
-// Opaque values
-// ---------------------------------------------------------------------------
-
-/// A persistent JavaScript value carried across `.await` points between
-/// reducer rounds.
-///
-/// QuickJS persistents are not `Send`. This wrapper moves them the same way
-/// [`JsObject`](crate::script::js::sandbox::JsObject) moves its realm state:
-/// the wrapped value is only restored or saved while the realm mutex is
-/// held, so no two threads ever touch the same context through it.
-pub struct OpaqueJsValue(Persistent<JsValue<'static>>);
-
-impl std::fmt::Debug for OpaqueJsValue {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("OpaqueJsValue")
-    }
-}
-
-// SAFETY: the persistent is only restored inside `JsFunction::call`,
-// which serializes all context access behind one mutex. Moving the wrapper
-// between threads never touches the QuickJS heap.
-unsafe impl Send for OpaqueJsValue {}
-
-impl OpaqueJsValue {
-    pub fn save<'js>(ctx: &Ctx<'js>, value: JsValue<'js>) -> Self {
-        Self(Persistent::save(ctx, value))
-    }
-
-    fn restore<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<JsValue<'js>> {
-        self.0.clone().restore(ctx)
-    }
-}
-
-/// Restore an opaque value into the realm it is consumed in.
-impl<'js> IntoJs<'js> for &OpaqueJsValue {
-    fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<JsValue<'js>> {
-        self.restore(ctx)
-    }
-}
 
 // ---------------------------------------------------------------------------
 // The reducer event
@@ -75,7 +34,7 @@ pub enum StepOutcome {
 /// One reducer round: everything the event carries besides the operation.
 pub struct Round<'a> {
     pub cursor: &'a JsData,
-    pub state: Option<OpaqueJsValue>,
+    pub state: Option<&'a JsData>,
     pub outcome: Option<StepOutcome>,
     pub auth: Option<&'a Value>,
 }
@@ -93,7 +52,7 @@ impl<'js> IntoJs<'js> for Event<'_> {
         event.set("operation", operation.kind)?;
         event.set("input", operation.input)?;
         event.set("cursor", round.cursor)?;
-        event.set("state", round.state.as_ref())?;
+        event.set("state", round.state)?;
         match round.outcome.as_ref() {
             Some(StepOutcome::Response(response)) => event.set("response", response)?,
             Some(StepOutcome::Compute(compute)) => event.set("compute", compute)?,
@@ -115,7 +74,7 @@ impl<'js> IntoJs<'js> for &HttpResponse {
         let object = Object::new(ctx.clone())?;
         object.set("status", i32::from(self.status))?;
         object.set("headers", header_pairs(ctx, &self.headers)?)?;
-        object.set("body", bytes_to_u8array(ctx, &self.body.0)?)?;
+        object.set("body", JsData::bytes_to_u8array(ctx, &self.body.0)?)?;
         object.set("url", self.url.as_str())?;
         Ok(object.into_value())
     }
@@ -137,7 +96,7 @@ impl<'js> IntoJs<'js> for &AuthPageContext {
     fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<JsValue<'js>> {
         let object = Object::new(ctx.clone())?;
         object.set("current_url", self.current_url.as_str())?;
-        object.set("response", bytes_to_u8array(ctx, &self.response.0)?)?;
+        object.set("response", JsData::bytes_to_u8array(ctx, &self.response.0)?)?;
         object.set(
             "response_headers",
             header_pairs(ctx, &self.response_headers)?,
@@ -161,7 +120,7 @@ impl<'js> IntoJs<'js> for &HttpRequest {
         }
         object.set("headers", headers)?;
         if let Some(body) = &self.body {
-            object.set("body", bytes_to_u8array(ctx, &body.0)?)?;
+            object.set("body", JsData::bytes_to_u8array(ctx, &body.0)?)?;
         }
         Ok(object.into_value())
     }

@@ -22,18 +22,15 @@ mod event;
 mod fields;
 mod step;
 
-pub(super) use convert::JsData;
-#[cfg(feature = "js-storage")]
-pub(super) use convert::js_to_json;
 #[cfg(any(
     feature = "js-crypto",
     feature = "js-encoding",
     feature = "js-protobuf"
 ))]
-pub(super) use convert::typed_bytes;
-pub(super) use event::{Event, OpaqueJsValue, OperationSpec, Round, StepOutcome};
+pub(super) use convert::{Decoder, JsData, TypedArrayBytes};
+pub(super) use event::{Event, OperationSpec, Round, StepOutcome};
 #[cfg(feature = "js-crypto")]
-pub(super) use fields::{Fields, conversion_detail};
+pub(super) use fields::Fields;
 pub(super) use step::{FromReturn, ParsedAuth, Step};
 
 /// Upper bound for values materialized across the bridge, matching the

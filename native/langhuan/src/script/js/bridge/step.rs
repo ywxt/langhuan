@@ -11,9 +11,8 @@
 use rquickjs::{Ctx, Error as JsError, FromJs, Result as JsResult, Value as JsValue};
 use serde_json::Value;
 
-use super::convert::{JsData, js_to_jsdata, js_to_json};
-use super::event::OpaqueJsValue;
-use super::fields::{Fields, conversion_detail};
+use super::convert::{ArrayBounds, Decoder, JsData};
+use super::fields::Fields;
 use crate::error::{Error, ExpectedErrorCode, Result};
 use crate::feed::AuthEntry;
 use crate::http::{HttpBody, HttpRequest};
@@ -27,19 +26,19 @@ use crate::http::{HttpBody, HttpRequest};
 pub enum Step {
     Request {
         request: HttpRequest,
-        next_state: Option<OpaqueJsValue>,
+        next_state: Option<JsData>,
         cache_key: Option<String>,
     },
     Compute {
         programs: Vec<String>,
         input: JsData,
-        next_state: Option<OpaqueJsValue>,
+        next_state: Option<JsData>,
     },
     Webview {
         url: String,
         title: Option<String>,
         user_agent: String,
-        next_state: Option<OpaqueJsValue>,
+        next_state: Option<JsData>,
     },
     Complete {
         result: Value,
@@ -80,7 +79,7 @@ impl<'js> FromJs<'js> for Step {
                 {
                     return Err(fields.error("cache_key", "must contain 1 to 128 bytes"));
                 }
-                let next_state = read_next_state(ctx, &fields)?;
+                let next_state = read_next_state(&fields)?;
                 Ok(Step::Request {
                     request,
                     next_state,
@@ -89,9 +88,9 @@ impl<'js> FromJs<'js> for Step {
             }
             "compute" => {
                 let programs = read_programs(&fields)?;
-                let input = js_to_jsdata(&fields.value("input")?)
+                let input = JsData::from_js(&fields.value("input")?)
                     .map_err(|error| fields.conversion_error("input", error))?;
-                let next_state = read_next_state(ctx, &fields)?;
+                let next_state = read_next_state(&fields)?;
                 Ok(Step::Compute {
                     programs,
                     input,
@@ -102,7 +101,7 @@ impl<'js> FromJs<'js> for Step {
                 let url = fields.required("url")?;
                 let title = fields.optional("title")?;
                 let user_agent = fields.required("user_agent")?;
-                let next_state = read_next_state(ctx, &fields)?;
+                let next_state = read_next_state(&fields)?;
                 Ok(Step::Webview {
                     url,
                     title,
@@ -137,7 +136,8 @@ fn read_programs(fields: &Fields<'_>) -> JsResult<Vec<String>> {
     let array = value
         .into_array()
         .ok_or_else(|| fields.error("programs", "must be an array of strings"))?;
-    let len = super::convert::bounded_len(&array, MAX_COMPUTE_PROGRAMS)
+    let len = array
+        .bounded_len(MAX_COMPUTE_PROGRAMS)
         .ok_or_else(|| fields.error("programs", "exceeds the program limit"))?;
     let mut budget = MAX_COMPUTE_SOURCE_BYTES;
     let mut programs = Vec::with_capacity(len);
@@ -153,12 +153,14 @@ fn read_programs(fields: &Fields<'_>) -> JsResult<Vec<String>> {
     Ok(programs)
 }
 
-fn read_next_state<'js>(ctx: &Ctx<'js>, fields: &Fields<'js>) -> JsResult<Option<OpaqueJsValue>> {
+fn read_next_state(fields: &Fields<'_>) -> JsResult<Option<JsData>> {
     let value = fields.value("next_state")?;
     if value.is_undefined() || value.is_null() {
         return Ok(None);
     }
-    Ok(Some(OpaqueJsValue::save(ctx, value)))
+    JsData::from_js(&value)
+        .map(Some)
+        .map_err(|error| fields.conversion_error("next_state", error))
 }
 
 // ---------------------------------------------------------------------------
@@ -268,11 +270,8 @@ impl FromReturn for ParsedAuth {
                 message,
             ));
         }
-        match js_to_json(value) {
-            Ok(Some(value)) => Ok(Self(value)),
-            Ok(None) => Err(Error::javascript(
-                "invalid authentication result: method returned undefined",
-            )),
+        match Decoder::json(value) {
+            Ok(value) => Ok(Self(value)),
             Err(error) => Err(Error::javascript(format!(
                 "invalid authentication result: {error}"
             ))),
@@ -282,7 +281,7 @@ impl FromReturn for ParsedAuth {
 
 impl FromReturn for JsData {
     fn decode(value: &JsValue<'_>) -> Result<Self> {
-        js_to_jsdata(value)
+        JsData::from_js(value)
     }
 }
 
@@ -293,7 +292,7 @@ impl FromReturn for JsData {
 /// Prefix a context label to a conversion failure; the field-level detail
 /// comes from the conversion error's message slot.
 fn labeled(label: &'static str, error: JsError) -> Error {
-    Error::javascript(format!("{label}: {}", conversion_detail(error)))
+    Error::javascript(format!("{label}: {}", Fields::conversion_detail(error)))
 }
 
 #[cfg(test)]
@@ -350,6 +349,7 @@ mod tests {
             step_error("({ type: 'explode' })"),
             "invalid feed step: unknown step type \"explode\""
         );
+        assert_eq!(step_error("([])"), "invalid feed step: expected an object");
     }
 
     #[test]
@@ -411,6 +411,7 @@ mod tests {
             step_error("({type:'complete', result:[], next_cursor:new Uint8Array([1])})")
                 .contains("next_cursor")
         );
+        assert!(step_error("({type:'complete', result:{value:undefined}})").contains("result"));
 
         let mut sandbox = Sandbox::new(Duration::from_secs(5)).unwrap();
         let object = sandbox
@@ -427,12 +428,37 @@ mod tests {
                 };
                 assert!(result.is_null());
                 assert_eq!(
-                    next_cursor.unwrap().into_json(),
+                    next_cursor.unwrap().try_into_json().unwrap(),
                     serde_json::json!({"page":2})
                 );
                 Ok(Ok(()))
             })
             .unwrap();
+    }
+
+    #[test]
+    fn next_state_is_copied_and_rejects_non_data_values() {
+        let mut sandbox = Sandbox::new(Duration::from_secs(5)).unwrap();
+        let object = sandbox
+            .eval_object("({type:'request', request:{url:'https://example.com'}, next_state:{stage:'page', bytes:new Uint8Array([1,2])}})")
+            .unwrap();
+        object
+            .with_realm(|_ctx, object| {
+                let Step::Request { next_state, .. } = Step::decode(&object.into_value()).unwrap()
+                else {
+                    panic!("expected request step");
+                };
+                let state = next_state.expect("state");
+                assert!(matches!(state, JsData::Obj(_)));
+                assert!(state.measure() > 0);
+                Ok(Ok(()))
+            })
+            .unwrap();
+
+        let error =
+            step_error("({type:'request', request:{url:'https://example.com'}, next_state:()=>1})");
+        assert!(error.contains("next_state"));
+        assert!(error.contains("functions cannot be copied across realms"));
     }
 
     #[test]

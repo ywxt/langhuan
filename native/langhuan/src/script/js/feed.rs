@@ -9,9 +9,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use tokio::time::sleep;
 use tokio_stream::StreamExt as _;
 
-use super::bridge::{
-    Event, JsData, OpaqueJsValue, OperationSpec, ParsedAuth, Round, Step, StepOutcome,
-};
+use super::bridge::{Event, JsData, OperationSpec, ParsedAuth, Round, Step, StepOutcome};
 use super::prelude::PRELUDE;
 use super::sandbox::{JsFunction, JsObject, Sandbox};
 
@@ -337,7 +335,10 @@ impl JsFeed {
         }
         Ok(DebugOperationPage {
             result: complete.result,
-            next_cursor: complete.next_cursor.map(JsData::into_json),
+            next_cursor: complete
+                .next_cursor
+                .map(JsData::try_into_json)
+                .transpose()?,
         })
     }
 
@@ -408,7 +409,10 @@ impl JsFeed {
         let items: Vec<crate::feed::comments::Comment> = serde_json::from_value(complete.result)
             .map_err(|e| Error::javascript(format!("invalid comment page: {e}")))?;
         validate_comment_page(&items)?;
-        let next_cursor = complete.next_cursor.map(JsData::into_json);
+        let next_cursor = complete
+            .next_cursor
+            .map(JsData::try_into_json)
+            .transpose()?;
         if let Some(next) = &next_cursor
             && !cursor_advances(&cursor, next)
         {
@@ -618,10 +622,10 @@ impl JsFeed {
     async fn drive_steps(&self, operation: &JsOperation<'_>, cursor: &JsData) -> Result<Complete> {
         let handler = self.handlers.reducer(operation.operation_kind())?;
         let input = operation.input();
-        // `state` threads opaque JavaScript values between rounds; the
+        // `state` threads a bounded, realm-independent copy between rounds;
         // executed step's result is carried as `outcome` and consumed by the
         // next round.
-        let mut state: Option<OpaqueJsValue> = None;
+        let mut state: Option<JsData> = None;
         let mut outcome: Option<StepOutcome> = None;
         let mut steps_left = MAX_INTERNAL_STEPS;
 
@@ -636,7 +640,7 @@ impl JsFeed {
             let auth = self.auth_info()?;
             let round = Round {
                 cursor,
-                state: state.take(),
+                state: state.as_ref(),
                 outcome: outcome.take(),
                 auth: auth.as_ref(),
             };
@@ -789,7 +793,13 @@ impl JsFeed {
                         // through unchanged.
                         let next = match page.next_cursor {
                             Some(value) => {
-                                let next_json = value.clone().into_json();
+                                let next_json = match value.clone().try_into_json() {
+                                    Ok(value) => value,
+                                    Err(error) => {
+                                        yield Err(error);
+                                        break;
+                                    }
+                                };
                                 if !cursor_advances(&cursor_json, &next_json) {
                                     yield Err(Error::invalid_feed(
                                         "pipeline cursor does not advance or exceeds limit",

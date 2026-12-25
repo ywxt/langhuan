@@ -11,7 +11,7 @@ use rquickjs::function::{Opt, Rest};
 use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::{Ctx, Exception, Function, Object, Result as JsResult, TypedArray};
 
-use super::bridge::typed_bytes;
+use super::bridge::TypedArrayBytes;
 use super::module::{Namespace, constructor, declare_module, set_function};
 
 /// The `langhuan:encoding` module: `TextDecoder`, `TextEncoder`, and `Bytes`.
@@ -81,7 +81,7 @@ fn build_text_decoder<'js>(
                     "TextDecoder.decode accepts exactly one Uint8Array",
                 ));
             }
-            let bytes = typed_bytes(&ctx, &data)?;
+            let bytes = data.to_bytes(&ctx)?;
             // Unlike the WHATWG decoder we do not re-sniff the encoding
             // from a BOM; a leading BOM of the requested encoding is
             // removed unless `ignoreBOM` is set.
@@ -128,7 +128,7 @@ fn bytes<'js>(ctx: &Ctx<'js>) -> JsResult<Object<'js>> {
              options: Opt<Object<'js>>|
              -> JsResult<String> {
                 let url_safe = flag(&ctx, options.0.as_ref(), "Bytes.toBase64", "urlSafe", false)?;
-                let bytes = typed_bytes(&ctx, &data)?;
+                let bytes = data.to_bytes(&ctx)?;
                 Ok(to_base64(&bytes, url_safe))
             },
         )?
@@ -154,7 +154,7 @@ fn bytes<'js>(ctx: &Ctx<'js>) -> JsResult<Object<'js>> {
         .function(
             "toHex",
             |ctx: Ctx<'js>, data: TypedArray<'js, u8>| -> JsResult<String> {
-                let bytes = typed_bytes(&ctx, &data)?;
+                let bytes = data.to_bytes(&ctx)?;
                 Ok(to_hex(&bytes))
             },
         )?

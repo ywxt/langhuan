@@ -16,7 +16,7 @@ use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::{Ctx, Exception, FromJs, Object, Result as JsResult, TypedArray, Value as JsValue};
 use sha2::Digest;
 
-use super::bridge::{Fields, conversion_detail, typed_bytes};
+use super::bridge::{Fields, TypedArrayBytes};
 use super::module::{Namespace, declare_module};
 
 /// Upper bound for decompressed output, matching the QuickJS heap limit.
@@ -68,8 +68,8 @@ fn crypto<'js>(ctx: &Ctx<'js>) -> JsResult<Object<'js>> {
              algorithm: String,
              key: TypedArray<'js, u8>,
              data: TypedArray<'js, u8>| {
-                let key = typed_bytes(&ctx, &key)?;
-                let data = typed_bytes(&ctx, &data)?;
+                let key = key.to_bytes(&ctx)?;
+                let data = data.to_bytes(&ctx)?;
                 let mac = hmac_digest(&algorithm, &key, &data).ok_or_else(|| {
                     Exception::throw_message(
                         &ctx,
@@ -85,7 +85,7 @@ fn crypto<'js>(ctx: &Ctx<'js>) -> JsResult<Object<'js>> {
                 let request = AesRequest::from_js(&ctx, options).map_err(|error| {
                     Exception::throw_message(
                         &ctx,
-                        &format!("Crypto.aes: {}", conversion_detail(error)),
+                        &format!("Crypto.aes: {}", Fields::conversion_detail(error)),
                     )
                 })?;
                 let output = aes_run(&ctx, &request)?;
@@ -95,8 +95,8 @@ fn crypto<'js>(ctx: &Ctx<'js>) -> JsResult<Object<'js>> {
         .function(
             "simon",
             |ctx: Ctx<'js>, key: TypedArray<'js, u8>, data: TypedArray<'js, u8>| {
-                let key = typed_bytes(&ctx, &key)?;
-                let data = typed_bytes(&ctx, &data)?;
+                let key = key.to_bytes(&ctx)?;
+                let data = data.to_bytes(&ctx)?;
                 let output = simon_run(&key, &data).map_err(|message| {
                     Exception::throw_message(&ctx, &format!("Crypto.simon: {message}"))
                 })?;
@@ -106,8 +106,8 @@ fn crypto<'js>(ctx: &Ctx<'js>) -> JsResult<Object<'js>> {
         .function(
             "speck",
             |ctx: Ctx<'js>, key: TypedArray<'js, u8>, data: TypedArray<'js, u8>| {
-                let key = typed_bytes(&ctx, &key)?;
-                let data = typed_bytes(&ctx, &data)?;
+                let key = key.to_bytes(&ctx)?;
+                let data = data.to_bytes(&ctx)?;
                 let output = speck_run(&key, &data).map_err(|message| {
                     Exception::throw_message(&ctx, &format!("Crypto.speck: {message}"))
                 })?;
@@ -138,28 +138,28 @@ fn crypto<'js>(ctx: &Ctx<'js>) -> JsResult<Object<'js>> {
 fn compression<'js>(ctx: &Ctx<'js>) -> JsResult<Object<'js>> {
     Ok(Namespace::new(ctx)?
         .function("gzip", |ctx: Ctx<'js>, data: TypedArray<'js, u8>| {
-            let bytes = typed_bytes(&ctx, &data)?;
+            let bytes = data.to_bytes(&ctx)?;
             let output = gzip_encode(&bytes).map_err(|message| {
                 Exception::throw_message(&ctx, &format!("Compression.gzip: {message}"))
             })?;
             bytes_out(&ctx, output)
         })?
         .function("gunzip", |ctx: Ctx<'js>, data: TypedArray<'js, u8>| {
-            let bytes = typed_bytes(&ctx, &data)?;
+            let bytes = data.to_bytes(&ctx)?;
             let output = gzip_decode(&bytes).map_err(|message| {
                 Exception::throw_message(&ctx, &format!("Compression.gunzip: {message}"))
             })?;
             bytes_out(&ctx, output)
         })?
         .function("deflateRaw", |ctx: Ctx<'js>, data: TypedArray<'js, u8>| {
-            let bytes = typed_bytes(&ctx, &data)?;
+            let bytes = data.to_bytes(&ctx)?;
             let output = deflate_raw_encode(&bytes).map_err(|message| {
                 Exception::throw_message(&ctx, &format!("Compression.deflateRaw: {message}"))
             })?;
             bytes_out(&ctx, output)
         })?
         .function("inflateRaw", |ctx: Ctx<'js>, data: TypedArray<'js, u8>| {
-            let bytes = typed_bytes(&ctx, &data)?;
+            let bytes = data.to_bytes(&ctx)?;
             let output = inflate_raw_decode(&bytes).map_err(|message| {
                 Exception::throw_message(&ctx, &format!("Compression.inflateRaw: {message}"))
             })?;
@@ -176,7 +176,7 @@ fn digest_call<'js, D>(ctx: &Ctx<'js>, data: &TypedArray<'js, u8>) -> JsResult<T
 where
     D: Digest,
 {
-    let bytes = typed_bytes(ctx, data)?;
+    let bytes = data.to_bytes(ctx)?;
     let mut hasher = D::new();
     hasher.update(&bytes);
     bytes_out(ctx, hasher.finalize().to_vec())

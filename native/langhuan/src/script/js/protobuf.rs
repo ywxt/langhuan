@@ -14,7 +14,7 @@ use std::rc::Rc;
 use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::{Ctx, Exception, Function, Object, Result as JsResult, TypedArray};
 
-use super::bridge::typed_bytes;
+use super::bridge::TypedArrayBytes;
 use super::module::{constructor, declare_module, set_function};
 
 /// Upper bound on one encoded message, matching the QuickJS heap limit.
@@ -94,7 +94,7 @@ fn protobuf<'js>(ctx: &Ctx<'js>) -> JsResult<Function<'js>> {
             move |ctx: Ctx<'js>, field: u32, value: TypedArray<'js, u8>| -> JsResult<()> {
                 let label = "Protobuf.bytes";
                 let field = validate_field(&ctx, field, label)?;
-                let value = typed_bytes(&ctx, &value)?;
+                let value = value.to_bytes(&ctx)?;
                 let mut buffer = bytes_state.borrow_mut();
                 write_varint(&mut buffer, u64::from(field) << 3 | WIRE_LEN);
                 write_varint(&mut buffer, value.len() as u64);

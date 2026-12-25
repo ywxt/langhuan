@@ -88,7 +88,7 @@ type Event = {
 | `operation` | Canonical exported handler name (for example `bookInfo` or `login.status`). It is stable for every round of one operation. |
 | `input` | Host-created operation arguments. It is reconstructed from the original call and does not contain source metadata. |
 | `cursor` | Value returned as the preceding page's `next_cursor`, or `null` on the first page. It is constant through all internal rounds used to produce that page. |
-| `state` | The immediately preceding request/compute/WebView step's `next_state`. It is `undefined` on the first round and when no state was supplied. It remains a live value in the feed realm. |
+| `state` | The immediately preceding request/compute/WebView step's `next_state`. It is `undefined` on the first round and when no state was supplied. It is reconstructed from a bounded deep copy for every round. |
 | `response` | Present only on the round immediately after a request step. Mutually exclusive with `compute` and `webview`. |
 | `compute` | Present only on the round immediately after a compute step. It is copied back into the feed realm and may contain `Uint8Array`. |
 | `webview` | Present only on the round immediately after a WebView step. Mutually exclusive with `response` and `compute`. |
@@ -227,7 +227,7 @@ response cache. Only status-200 responses up to 1 MiB are stored.
 | `request.method` | No | HTTP method string; defaults to `GET` when omitted. Invalid method syntax is rejected before the request is sent. |
 | `request.headers` | No | String-to-string map. Arrays and non-string values are rejected. Response header pairs are a separate representation that preserves repeated Set-Cookie fields. |
 | `request.body` | No | `Uint8Array` is sent byte-for-byte. Encode text explicitly with `TextEncoder.encode(text)`. Strings and other values are rejected. Omission means no body. |
-| `next_state` | No | Live value delivered as `event.state` after the request. `null` and `undefined` mean no state. |
+| `next_state` | No | Bounded plain value delivered as `event.state` after the request. `null` and `undefined` mean no state. Functions, host objects, cycles, and unsupported values are rejected. |
 | `cache_key` | No | Per-source helper-response key. Empty keys and keys longer than 128 UTF-8 bytes are rejected. A hit skips HTTP but still produces `event.response`. |
 
 Before HTTP, `login.patchRequest` may return a modified request. Transient
@@ -254,7 +254,7 @@ the last module's default export becomes `event.compute`.
 | `type` | Yes | Must be `"compute"`. |
 | `programs` | Yes | Array of 1–8 source strings, at most 4 MiB in total. Each is evaluated as an ES module in order. The last program must default-export a defined value. |
 | `input` | No | Realm-independent value installed as compute global `input`; omission preserves `undefined`. Supports plain data, `undefined`, and `Uint8Array`, but not functions or host objects. |
-| `next_state` | No | Live feed-realm value returned as `event.state` alongside `event.compute`. |
+| `next_state` | No | Bounded plain value returned as `event.state` alongside `event.compute`. Functions, host objects, cycles, and unsupported values are rejected. |
 
 The compute result is copied, capped at 16 MiB, and the realm is destroyed.
 This step consumes one internal step.
@@ -280,7 +280,7 @@ returned in the snapshot.
 | `url` | Yes | Initial absolute URL opened by the platform WebView. Its hostname must match `access_domain`; an empty allowlist blocks the step before the browser opens. |
 | `user_agent` | Yes | User-Agent applied before first navigation; must be non-empty, contain no control characters, and be at most 512 bytes. Reuse it in later requests. |
 | `title` | No | User-facing title for the browser page. |
-| `next_state` | No | Value returned through `event.state` with the snapshot. |
+| `next_state` | No | Bounded plain value returned through `event.state` with the snapshot. Functions, host objects, cycles, and unsupported values are rejected. |
 
 Cancellation, lack of a WebView host, or an incomplete flow produces an
 authentication-required error. A WebView step consumes one internal step.

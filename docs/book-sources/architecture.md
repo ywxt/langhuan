@@ -154,8 +154,10 @@ Use the narrowest state channel that matches the required lifetime:
 | Across reloads and restarts | `langhuan:storage` | Registered device, negotiated content key |
 | Across result pages | `next_cursor` | Search offset, page token, directory page |
 
-`next_state` stays a live value in the persistent feed realm, so it may carry
-`Uint8Array`, `Date`, `undefined` properties, and closures. Final `result` crosses into Rust and must be JSON-compatible.
+`next_state` is deep-copied into a bounded, realm-independent value before the
+step returns. It supports plain data, `undefined`, and `Uint8Array`, but does
+not retain object identity, prototypes, methods, closures, or host objects.
+Final `result` crosses into Rust and must be JSON-compatible.
 
 Different feeds never share a realm or storage namespace. Calls on one feed's
 retained object are serialized so module state cannot be mutated concurrently.

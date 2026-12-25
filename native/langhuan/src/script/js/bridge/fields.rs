@@ -2,28 +2,18 @@
 //!
 //! [`Fields`] reads an object field by field and reports every failure as a
 //! conversion error whose message slot names the offending field. Boundary
-//! functions extract that detail with [`conversion_detail`] and prefix their
+//! functions extract that detail with [`Fields::conversion_detail`] and prefix their
 //! own context label — a host error for script results, a thrown exception
 //! for host API arguments — so the same reader works under any caller.
 
 use rquickjs::{Error as JsError, Object, Result as JsResult, TypedArray, Value as JsValue};
 use serde_json::Value;
 
-use super::convert::{copy_bytes, js_to_json};
+use super::convert::{Decoder, TypedArrayBytes};
 use crate::error::Error;
 
 /// The detail message of a conversion error, for boundaries that prefix a
 /// context label instead of formatting the generic conversion framing.
-pub fn conversion_detail(error: JsError) -> String {
-    match error {
-        JsError::FromJs {
-            message: Some(detail),
-            ..
-        } => detail,
-        other => other.to_string(),
-    }
-}
-
 /// Field readers over a live object, so extraction errors name the offending
 /// field. The detail travels in the conversion error's message slot; the
 /// boundary functions prefix the context label.
@@ -34,9 +24,26 @@ pub struct Fields<'js> {
 }
 
 impl<'js> Fields<'js> {
+    pub fn conversion_detail(error: JsError) -> String {
+        match error {
+            JsError::FromJs {
+                message: Some(detail),
+                ..
+            } => detail,
+            other => other.to_string(),
+        }
+    }
+
     /// Read `value` as an object for conversion into `type_name`.
     pub fn new(value: JsValue<'js>, type_name: &'static str) -> JsResult<Self> {
         let js_type = value.type_name();
+        if value.is_array() {
+            return Err(JsError::new_from_js_message(
+                js_type,
+                type_name,
+                "expected an object",
+            ));
+        }
         let object = value.into_object().ok_or_else(|| {
             JsError::new_from_js_message(js_type, type_name, "expected an object")
         })?;
@@ -114,14 +121,14 @@ impl<'js> FromField<'js> for Vec<u8> {
     fn read(value: JsValue<'js>, fields: &Fields<'js>, field: &str) -> JsResult<Self> {
         let typed = TypedArray::<u8>::from_value(value)
             .map_err(|_| fields.error(field, "must be a Uint8Array"))?;
-        copy_bytes(&typed, super::MAX_BRIDGE_BYTES).map_err(|msg| fields.error(field, msg))
+        typed
+            .copy_bytes(super::MAX_BRIDGE_BYTES)
+            .map_err(|msg| fields.error(field, msg))
     }
 }
 
 impl<'js> FromField<'js> for Value {
     fn read(value: JsValue<'js>, fields: &Fields<'js>, field: &str) -> JsResult<Self> {
-        js_to_json(&value)
-            .map_err(|error| fields.conversion_error(field, error))?
-            .ok_or_else(|| fields.error(field, "must be JSON-compatible"))
+        Decoder::json(&value).map_err(|error| fields.conversion_error(field, error))
     }
 }
