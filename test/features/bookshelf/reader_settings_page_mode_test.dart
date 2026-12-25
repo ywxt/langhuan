@@ -52,6 +52,23 @@ void main() {
     );
   });
 
+  test('font scale changed during restore is not overwritten', () async {
+    SharedPreferences.setMockInitialValues({'reader.fontScale': 1.25});
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    container.read(readerSettingsProvider);
+    container.read(readerSettingsProvider.notifier).setFontScale(1.75);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    expect(container.read(readerSettingsProvider).fontScale, 1.75);
+    final restored = ProviderContainer();
+    addTearDown(restored.dispose);
+    restored.read(readerSettingsProvider);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(restored.read(readerSettingsProvider).fontScale, 1.75);
+  });
+
   test('page mode change persists across containers', () async {
     SharedPreferences.setMockInitialValues({});
     final container = ProviderContainer();

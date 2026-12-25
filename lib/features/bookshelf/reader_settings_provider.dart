@@ -114,6 +114,8 @@ class ReaderSettingsNotifier extends Notifier<ReaderSettingsState> {
   /// restoring the same file must reuse its family instead of stacking
   /// another copy of the font data onto the process.
   static final Map<String, String> _fontFamiliesByPath = {};
+  int _stateRevision = 0;
+  Future<void> _persistQueue = Future<void>.value();
 
   @override
   ReaderSettingsState build() {
@@ -122,6 +124,7 @@ class ReaderSettingsNotifier extends Notifier<ReaderSettingsState> {
   }
 
   void setFontScale(double fontScale) {
+    _stateRevision++;
     state = state.copyWith(
       fontScale: fontScale.clamp(
         ReaderSettingsState.minFontScale,
@@ -145,6 +148,7 @@ class ReaderSettingsNotifier extends Notifier<ReaderSettingsState> {
     // Already registered this session: reuse the family (see
     // [_fontFamiliesByPath] for why re-registering is not an option).
     final family = _fontFamiliesByPath[trimmed] ?? await _registerFont(trimmed);
+    _stateRevision++;
     state = state.copyWith(
       fontFamily: () => family,
       customFontFilePath: () => trimmed,
@@ -167,6 +171,7 @@ class ReaderSettingsNotifier extends Notifier<ReaderSettingsState> {
   }
 
   void clearCustomFont() {
+    _stateRevision++;
     state = state.copyWith(
       fontFamily: () => null,
       customFontFilePath: () => null,
@@ -175,26 +180,31 @@ class ReaderSettingsNotifier extends Notifier<ReaderSettingsState> {
   }
 
   void setLetterSpacing(double letterSpacing) {
+    _stateRevision++;
     state = state.copyWith(letterSpacing: letterSpacing.clamp(0.0, 4.0));
     _persistState();
   }
 
   void setParagraphSpacing(double paragraphSpacing) {
+    _stateRevision++;
     state = state.copyWith(paragraphSpacing: paragraphSpacing.clamp(4.0, 32.0));
     _persistState();
   }
 
   void setLineHeight(double lineHeight) {
+    _stateRevision++;
     state = state.copyWith(lineHeight: lineHeight.clamp(1.2, 2.4));
     _persistState();
   }
 
   void setThemeMode(ReaderThemeMode mode) {
+    _stateRevision++;
     state = state.copyWith(themeMode: mode);
     _persistState();
   }
 
   void setCustomTheme(ReaderCustomTheme theme) {
+    _stateRevision++;
     state = state.copyWith(
       themeMode: ReaderThemeMode.custom,
       customTheme: theme,
@@ -203,17 +213,24 @@ class ReaderSettingsNotifier extends Notifier<ReaderSettingsState> {
   }
 
   void setPageMode(ReaderPageMode mode) {
+    _stateRevision++;
     state = state.copyWith(pageMode: mode);
     _persistState();
   }
 
   void setShowComments(bool value) {
+    _stateRevision++;
     state = state.copyWith(showComments: value);
     _persistState();
   }
 
   Future<void> _restoreFromStorage() async {
+    final revision = _stateRevision;
     final prefs = await SharedPreferences.getInstance();
+
+    // A user change made while SharedPreferences was opening is newer than
+    // the stored snapshot. Applying the snapshot here would silently undo it.
+    if (revision != _stateRevision) return;
 
     final fontScale = (prefs.getDouble(_kFontScale) ?? state.fontScale).clamp(
       ReaderSettingsState.minFontScale,
@@ -282,34 +299,40 @@ class ReaderSettingsNotifier extends Notifier<ReaderSettingsState> {
   }
 
   Future<void> _persistState() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setDouble(_kFontScale, state.fontScale);
+    _persistQueue = _persistQueue.then((_) => _writeState());
+    await _persistQueue;
+  }
 
-    final customPath = state.customFontFilePath;
+  Future<void> _writeState() async {
+    final snapshot = state;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_kFontScale, snapshot.fontScale);
+
+    final customPath = snapshot.customFontFilePath;
     if (customPath == null || customPath.isEmpty) {
       await prefs.remove(_kCustomFontFilePath);
     } else {
       await prefs.setString(_kCustomFontFilePath, customPath);
     }
 
-    await prefs.setDouble(_kLetterSpacing, state.letterSpacing);
-    await prefs.setDouble(_kParagraphSpacing, state.paragraphSpacing);
-    await prefs.setDouble(_kLineHeight, state.lineHeight);
-    await prefs.setInt(_kThemeMode, state.themeMode.index);
+    await prefs.setDouble(_kLetterSpacing, snapshot.letterSpacing);
+    await prefs.setDouble(_kParagraphSpacing, snapshot.paragraphSpacing);
+    await prefs.setDouble(_kLineHeight, snapshot.lineHeight);
+    await prefs.setInt(_kThemeMode, snapshot.themeMode.index);
     await prefs.setInt(
       _kCustomThemeBackground,
-      state.customTheme.background.toARGB32(),
+      snapshot.customTheme.background.toARGB32(),
     );
     await prefs.setInt(
       _kCustomThemeForeground,
-      state.customTheme.foreground.toARGB32(),
+      snapshot.customTheme.foreground.toARGB32(),
     );
     await prefs.setInt(
       _kCustomThemeAccent,
-      state.customTheme.accent.toARGB32(),
+      snapshot.customTheme.accent.toARGB32(),
     );
-    await prefs.setInt(_kPageMode, state.pageMode.index);
-    await prefs.setBool(_kShowComments, state.showComments);
+    await prefs.setInt(_kPageMode, snapshot.pageMode.index);
+    await prefs.setBool(_kShowComments, snapshot.showComments);
   }
 }
 
