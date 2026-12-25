@@ -41,6 +41,7 @@ class ListeningController extends ChangeNotifier {
   List<ChapterInfoModel> _chapters = [];
   List<ParagraphContent> _paragraphs = [];
   int _chapterIndex = 0, _paragraphIndex = 0;
+  bool _enterChapterFromEnd = false;
   List<LocalVoice> voices = [];
   LocalVoice? voice;
   double rate = 1;
@@ -151,6 +152,7 @@ class ListeningController extends ChangeNotifier {
       this.bookTitle = bookTitle;
       _paragraphs = [];
       _chapters = [];
+      _enterChapterFromEnd = false;
       _clearPrefetch();
       status = ListeningStatus.loading;
       error = null;
@@ -215,7 +217,13 @@ class ListeningController extends ChangeNotifier {
           final content = await _takeParagraphs(nextChapter, generation);
           if (generation != _generation) return;
           _paragraphs = content;
-          _syncParagraphIndex();
+          if (_enterChapterFromEnd && _paragraphs.isNotEmpty) {
+            _paragraphIndex = _paragraphs.length - 1;
+            paragraphId = _id(_paragraphs[_paragraphIndex]);
+          } else {
+            _syncParagraphIndex();
+          }
+          _enterChapterFromEnd = false;
         }
         _kickPrefetch(generation);
         while (generation == _generation &&
@@ -328,6 +336,7 @@ class ListeningController extends ChangeNotifier {
     sleepAtChapterEnd = false;
     _paragraphs = [];
     _chapters = [];
+    _enterChapterFromEnd = false;
     _clearPrefetch();
     notifyListeners();
     try {
@@ -341,11 +350,28 @@ class ListeningController extends ChangeNotifier {
   Future<void> moveParagraph(int delta) async {
     await pause();
     if (_paragraphs.isEmpty) return;
-    _paragraphIndex = (_paragraphIndex + delta).clamp(
-      0,
-      _paragraphs.length - 1,
-    );
-    paragraphId = _id(_paragraphs[_paragraphIndex]);
+    final target = _paragraphIndex + delta;
+    if (target >= 0 && target < _paragraphs.length) {
+      _paragraphIndex = target;
+      paragraphId = _id(_paragraphs[_paragraphIndex]);
+    } else if (delta > 0 && _chapterIndex + 1 < _chapters.length) {
+      _chapterIndex++;
+      chapterId = _chapters[_chapterIndex].id;
+      paragraphId = '';
+      _paragraphs = [];
+      _enterChapterFromEnd = false;
+      _clearPrefetch();
+    } else if (delta < 0 && _chapterIndex > 0) {
+      _chapterIndex--;
+      chapterId = _chapters[_chapterIndex].id;
+      paragraphId = '';
+      _paragraphs = [];
+      _enterChapterFromEnd = true;
+      _clearPrefetch();
+    } else {
+      _paragraphIndex = target.clamp(0, _paragraphs.length - 1);
+      paragraphId = _id(_paragraphs[_paragraphIndex]);
+    }
     // Explicit jump: re-enter from memory without progress coordination.
     _resumeFromMemory(++_generation);
   }

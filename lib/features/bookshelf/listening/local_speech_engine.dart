@@ -35,6 +35,9 @@ class LocalSpeechEngine implements SpeechEngine {
   FlutterTts? _plugin;
   Process? _process;
   int _generation = 0;
+  LocalVoiceKey? _configuredVoice;
+  double? _configuredRate;
+  bool _awaitCompletionConfigured = false;
   FlutterTts get _tts => _plugin ??= FlutterTts();
 
   @override
@@ -105,14 +108,24 @@ class LocalSpeechEngine implements SpeechEngine {
       }
       return;
     }
-    await _tts.awaitSpeakCompletion(true);
-    await _tts.setSpeechRate((rate * 0.5).clamp(0.1, 1.0));
+    if (!_awaitCompletionConfigured) {
+      await _tts.awaitSpeakCompletion(true);
+      _awaitCompletionConfigured = true;
+    }
+    final speechRate = (rate * 0.5).clamp(0.1, 1.0).toDouble();
+    if (_configuredRate != speechRate) {
+      await _tts.setSpeechRate(speechRate);
+      _configuredRate = speechRate;
+    }
     final selection =
         (_platform == TargetPlatform.iOS || _platform == TargetPlatform.macOS)
         ? {'identifier': voice.id}
         : {'name': voice.name, 'locale': voice.locale};
-    final selected = await _tts.setVoice(selection);
-    if (selected != 1) throw StateError('local voice unavailable');
+    if (_configuredVoice != voice.key) {
+      final selected = await _tts.setVoice(selection);
+      if (selected != 1) throw StateError('local voice unavailable');
+      _configuredVoice = voice.key;
+    }
     if (generation != _generation) return;
     final result = await _tts.speak(text, focus: !managedAudioSession);
     if (generation == _generation && result != 1) {
@@ -136,9 +149,8 @@ Iterable<({int start, int end})> speechChunks(String text) sync* {
   while (offset < text.length) {
     var end = (offset + 240).clamp(0, text.length);
     if (end < text.length && _low(text.codeUnitAt(end))) end--;
-    final punctuation = RegExp(
-      r'[。！？；.!?;\n]',
-    ).allMatches(text.substring(offset, end));
+    final punctuation = RegExp(r'[。！？；.!?;\n]')
+        .allMatches(text.substring(offset, end));
     if (punctuation.isNotEmpty) end = offset + punctuation.last.end;
     yield (start: offset, end: end);
     offset = end;

@@ -476,29 +476,26 @@ void main() {
     expect(engine.spoken.last, '段首。');
     expect(controller.paragraphId, id);
   });
-  test(
-    'shared reading progress restores the paragraph without a separate position',
-    () async {
-      final service = _Service()
-        ..restore = ReadingProgressModel(
-          feedId: 'f',
-          bookId: 'b',
-          updatedAtMs: 1,
-          chapterId: 'c1',
-          paragraphId: const ParagraphId(
-            original: OriginalParagraphId.source('839'),
-            path: [],
-          ).toStringValue(),
-        );
-      final engine = _Engine();
-      final controller = ListeningController(service, engine);
-      addTearDown(controller.dispose);
-      await controller.start(feedId: 'f', bookId: 'b');
-      await _flush();
-      expect(controller.paragraphId, service.restore!.paragraphId);
-      expect(engine.spoken.first, '第一句。第二句。');
-    },
-  );
+  test('shared reading progress restores the paragraph without a separate position', () async {
+    final service = _Service()
+      ..restore = ReadingProgressModel(
+        feedId: 'f',
+        bookId: 'b',
+        updatedAtMs: 1,
+        chapterId: 'c1',
+        paragraphId: const ParagraphId(
+          original: OriginalParagraphId.source('839'),
+          path: [],
+        ).toStringValue(),
+      );
+    final engine = _Engine();
+    final controller = ListeningController(service, engine);
+    addTearDown(controller.dispose);
+    await controller.start(feedId: 'f', bookId: 'b');
+    await _flush();
+    expect(controller.paragraphId, service.restore!.paragraphId);
+    expect(engine.spoken.first, '第一句。第二句。');
+  });
   test(
     'chapter failure stops at failed chapter instead of skipping it',
     () async {
@@ -558,6 +555,25 @@ void main() {
     expect(service.chapterCalls, hasLength(1));
     expect(service.paragraphCalls, ['c1', 'c2']);
     expect(engine.spoken, ['第一句。第二句。', '第一句。第二句。']);
+    await controller.stop();
+  });
+  test('media paragraph controls cross chapter boundaries', () async {
+    final service = _Service();
+    final engine = _Engine();
+    final controller = ListeningController(service, engine);
+    addTearDown(controller.dispose);
+    await controller.start(feedId: 'f', bookId: 'b', chapterId: 'c1');
+    await _flush();
+    await controller.moveParagraph(1);
+    await _flush();
+    expect(controller.chapterId, 'c2');
+    expect(engine.spoken.last, '下一章。');
+
+    await controller.pause();
+    await controller.moveParagraph(-1);
+    await _flush();
+    expect(controller.chapterId, 'c1');
+    expect(engine.spoken.last, '第一句。第二句。');
     await controller.stop();
   });
   test(
