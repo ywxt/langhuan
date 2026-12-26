@@ -1246,10 +1246,10 @@ function emptyResponse(response) {
   return response.status === 200 && response.body.length === 0;
 }
 
-// ── 註冊流：多步狀態機，結束後調用 launch() 回到業務首步 ──────────────────
+// ── 註冊流：多步狀態機，狀態只保存可序列化的續接名稱 ─────────────────────
 
 
-function registerStep(launch) {
+function registerStep(resume) {
   const identity = generateRegisterIdentity();
   const request = {
     url: `${REGISTER_URL}?${registerDeviceQuery(identity)}`,
@@ -1267,12 +1267,12 @@ function registerStep(launch) {
     next_state: {
       pipeline: "register",
       identity,
-      launch,
+      resume,
     },
   };
 }
 
-function activateStep(device, launch) {
+function activateStep(device, resume) {
   // 激活走 x-argus 棧（與書目三件套同簽名），查詢串帶設備真實畫像——
   // privilege 掛在 device_id/iid 上，版本組與註冊保持一致。
   const query = encodeQuery([
@@ -1300,7 +1300,7 @@ function activateStep(device, launch) {
   return {
     type: "request",
     request: { url, method: "POST", headers, body: utf8(body) },
-    next_state: { pipeline: "activate", device, launch },
+    next_state: { pipeline: "activate", device, resume },
   };
 }
 
@@ -1372,7 +1372,7 @@ function signV5Request(apiPath, extra, body, device) {
 
 // 密鑰註冊（V5 棧，reading 主機）：body 是明文 JSON（不 gzip），簽名即
 // 體字節。初始註冊與密鑰續期是同一請求（增強分支 refreshKeyinfo 同口徑）。
-function registerKeyStep(device, launch) {
+function registerKeyStep(device, resume) {
   const iv = utf8(randomHex(16));
   const encrypted = Crypto.aes({
     op: "encrypt",
@@ -1396,7 +1396,7 @@ function registerKeyStep(device, launch) {
       headers,
       body: signed.body,
     },
-    next_state: { pipeline: "registerkey", device, launch },
+    next_state: { pipeline: "registerkey", device, resume },
   };
 }
 
@@ -1418,6 +1418,17 @@ function readKeyinfoResponse(json) {
   return { key, keyver: json?.data?.keyver };
 }
 
+function resumeStep(event, resume) {
+  switch (resume) {
+    case "search": return searchStart(event);
+    case "bookInfo": return bookInfoStart(event);
+    case "chapters": return chaptersStart(event);
+    case "paragraphs": return paragraphsStart(event);
+    case "comments": return commentsStart(event);
+    default: return FeedError.sourceUnavailable(`未知的番茄續接操作：${resume}`);
+  }
+}
+
 // 註冊流的響應分派。返回 null 表示不屬於註冊流，交回業務 reducer。
 function pipelineResponse(event) {
   const state = event.state;
@@ -1435,7 +1446,7 @@ function pipelineResponse(event) {
       if (keyinfo.type === "fail") return keyinfo;
       saveDevice(state.device);
       saveKeyinfo(keyinfo);
-      return state.launch();
+      return resumeStep(event, state.resume);
     }
     case "register": {
       const json = bodyJson(event.response);
@@ -1455,34 +1466,34 @@ function pipelineResponse(event) {
         openudid: identity.openudid,
         profile: identity.profile,
       };
-      return activateStep(device, state.launch);
+      return activateStep(device, state.resume);
     }
     case "activate": {
       // 激活失敗可容忍（與 fanqie-assistant 一致）：權益時長受影響，
       // 但正文解密不依賴它。
-      return registerKeyStep(state.device, state.launch);
+      return registerKeyStep(state.device, state.resume);
     }
     case "registerkey": {
       const keyinfo = readKeyinfoResponse(bodyJson(event.response));
       if (keyinfo.type === "fail") return keyinfo;
       saveDevice(state.device);
       saveKeyinfo(keyinfo);
-      return state.launch();
+      return resumeStep(event, state.resume);
     }
     default:
       return null;
   }
 }
 
-// 設備未就緒時的公共入口：先走註冊流，完成後調 launch()。
-function ensureDeviceStep(launch) {
-  if (currentDevice()) return launch();
-  return registerStep(launch);
+// 設備未就緒時的公共入口：先走註冊流，完成後按名稱恢復。
+function ensureDeviceStep(event, resume) {
+  if (currentDevice()) return resumeStep(event, resume);
+  return registerStep(resume);
 }
 
 // 業務響應為空體（設備被作廢）：清設備重註冊，註冊完成後調 retryStep
 // 重發本次操作的首步。
-function recoverDeviceStep(retryStep) {
+function recoverDeviceStep(resume) {
   if (deviceUnverified) {
     return FeedError.sourceUnavailable(
       "番茄閘道持續返回空回應（剛更換的設備也不被認可），請稍後再試",
@@ -1490,7 +1501,7 @@ function recoverDeviceStep(retryStep) {
   }
   dropDevice();
   deviceUnverified = true;
-  return registerStep(retryStep);
+  return registerStep(resume);
 }
 
 // 業務響應正常到達即視為設備健康（哪怕業務碼出錯）。
@@ -1735,59 +1746,38 @@ function searchStart(event) {
   if (!keyword) return { type: "complete", result: [] };
   const passback = event.cursor == null ? 0 : Number(event.cursor);
   const direct = bookIdFromKeyword(keyword);
-  return ensureDeviceStep(() =>
-    direct
-      ? appGetStep("/bookapi/detail/v", [["book_id", direct]], {
-          search: { direct },
-        })
-      : appGetStep(
-          "/bookapi/search/tab/v",
-          [
-            ["query", keyword],
-            ["passback", String(passback)],
-            ["selected_items", ""],
-            ["tab_type", "1"],
-          ],
-          { search: { keyword, passback } },
-        ),
-  );
+  if (!currentDevice()) return registerStep("search");
+  return direct
+    ? appGetStep("/bookapi/detail/v", [["book_id", direct]], { search: { direct } })
+    : appGetStep("/bookapi/search/tab/v", [
+        ["query", keyword], ["passback", String(passback)],
+        ["selected_items", ""], ["tab_type", "1"],
+      ], { search: { keyword, passback } });
 }
 
 function bookInfoStart(event) {
   const bookId = bookIdFromKeyword(String(event.input.bookId ?? ""));
   if (!bookId) return FeedError.contentNotFound("無效的書籍 ID");
-  return ensureDeviceStep(() =>
-    appGetStep("/bookapi/detail/v", [["book_id", bookId]], {
-      bookInfo: { bookId },
-    }),
-  );
+  if (!currentDevice()) return registerStep("bookInfo");
+  return appGetStep("/bookapi/detail/v", [["book_id", bookId]], { bookInfo: { bookId } });
 }
 
 function chaptersStart(event) {
   const bookId = bookIdFromKeyword(String(event.input.bookId ?? ""));
   if (!bookId) return FeedError.contentNotFound("無效的書籍 ID");
-  return ensureDeviceStep(() =>
-    appGetStep("/bookapi/directory/all_items/v", [["book_id", bookId]], {
-      chapters: { bookId, webFallback: false },
-    }),
-  );
+  if (!currentDevice()) return registerStep("chapters");
+  return appGetStep("/bookapi/directory/all_items/v", [["book_id", bookId]], {
+    chapters: { bookId, webFallback: false },
+  });
 }
 
 function paragraphsStart(event) {
   const bookId = bookIdFromKeyword(String(event.input.bookId ?? ""));
   const chapterId = bookIdFromKeyword(String(event.input.chapterId ?? ""));
   if (!chapterId) return FeedError.contentNotFound("無效的章節 ID");
-  return ensureDeviceStep(() =>
-    ensureKeyinfoStep(() =>
-      readerBatchStep({
-        bookId,
-        chapterId,
-        single: false,
-        rekeyed: false,
-        attempt: 0,
-      }),
-    ),
-  );
+  if (!currentDevice()) return registerStep("paragraphs");
+  if (!currentKeyinfo()) return registerKeyStep(currentDevice(), "paragraphs");
+  return readerBatchStep({ bookId, chapterId, single: false, rekeyed: false, attempt: 0 });
 }
 
 function search(event) {
@@ -1799,7 +1789,7 @@ function search(event) {
   const state = event.state.search;
   const response = event.response;
   if (emptyResponse(response)) {
-    return recoverDeviceStep(() => searchStart(event));
+    return recoverDeviceStep("search");
   }
   markDeviceHealthy();
   const json = bodyJson(response);
@@ -1837,7 +1827,7 @@ function bookInfo(event) {
 
   const response = event.response;
   if (emptyResponse(response)) {
-    return recoverDeviceStep(() => bookInfoStart(event));
+    return recoverDeviceStep("bookInfo");
   }
   markDeviceHealthy();
   const json = bodyJson(response);
@@ -1855,7 +1845,7 @@ function chapters(event) {
   const state = event.state.chapters;
   const response = event.response;
   if (emptyResponse(response)) {
-    return recoverDeviceStep(() => chaptersStart(event));
+    return recoverDeviceStep("chapters");
   }
   markDeviceHealthy();
   const json = bodyJson(response);
@@ -1915,7 +1905,7 @@ function paragraphs(event) {
   const state = event.state.paragraphs;
   const response = event.response;
   if (emptyResponse(response)) {
-    return recoverDeviceStep(() => paragraphsStart(event));
+    return recoverDeviceStep("paragraphs");
   }
   markDeviceHealthy();
   const json = bodyJson(response);
@@ -1950,10 +1940,7 @@ function paragraphs(event) {
     // 批量路線本身（剛註冊的密鑰不可能過期），換走單章接口。
     if (!state.rekeyed) {
       dropKeyinfo();
-      const retry = state.single ? readerSingleStep : readerBatchStep;
-      return registerKeyStep(currentDevice(), () =>
-        retry({ ...state, rekeyed: true, attempt: state.attempt + 1 }),
-      );
+      return registerKeyStep(currentDevice(), "paragraphs");
     }
     return (
       fallbackStep() ??
@@ -2141,9 +2128,8 @@ function commentsStart(event) {
     parentId,
     cursor: event.cursor == null ? "" : String(event.cursor),
   };
-  return ensureDeviceStep(() =>
-    parentId ? replyListStart(state) : commentListStart(state),
-  );
+  if (!currentDevice()) return registerStep("comments");
+  return parentId ? replyListStart(state) : commentListStart(state);
 }
 
 // 評論項的公共解析：common 承載內容與作者，stat 承載計數。
@@ -2265,7 +2251,7 @@ function comments(event) {
 
   const response = event.response;
   if (emptyResponse(response)) {
-    return recoverDeviceStep(() => commentsStart(event));
+    return recoverDeviceStep("comments");
   }
   markDeviceHealthy();
   const json = bodyJson(response);
@@ -2286,14 +2272,6 @@ function comments(event) {
     result: page.items,
     next_cursor: page.next_cursor,
   };
-}
-
-// 密鑰未就緒（或緩存不可用）時的公共入口：先重註冊密鑰再發正文請求。
-// 設備此時必然已就緒（ensureDeviceStep 先行），registerkey 管線完成後存
-// 設備（同值重寫）與密鑰，再回到正文首步。
-function ensureKeyinfoStep(launch) {
-  if (currentKeyinfo()) return launch();
-  return registerKeyStep(currentDevice(), launch);
 }
 
 // 章評（group_id 對應的章評單元配方）官方客戶端未在 m 站/網頁暴露，

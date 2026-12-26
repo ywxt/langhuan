@@ -12,7 +12,6 @@ use rquickjs::{Ctx, Error as JsError, FromJs, Result as JsResult, Value as JsVal
 use serde_json::Value;
 
 use super::convert::{ArrayBounds, Decoder, JsData};
-use super::event::OpaqueJsValue;
 use super::fields::Fields;
 use crate::error::{Error, ExpectedErrorCode, Result};
 use crate::feed::AuthEntry;
@@ -27,19 +26,19 @@ use crate::http::{HttpBody, HttpRequest};
 pub enum Step {
     Request {
         request: HttpRequest,
-        next_state: Option<OpaqueJsValue>,
+        next_state: Option<JsData>,
         cache_key: Option<String>,
     },
     Compute {
         programs: Vec<String>,
         input: JsData,
-        next_state: Option<OpaqueJsValue>,
+        next_state: Option<JsData>,
     },
     Webview {
         url: String,
         title: Option<String>,
         user_agent: String,
-        next_state: Option<OpaqueJsValue>,
+        next_state: Option<JsData>,
     },
     Complete {
         result: Value,
@@ -80,7 +79,7 @@ impl<'js> FromJs<'js> for Step {
                 {
                     return Err(fields.error("cache_key", "must contain 1 to 128 bytes"));
                 }
-                let next_state = read_next_state(ctx, &fields)?;
+                let next_state = read_next_state(&fields)?;
                 Ok(Step::Request {
                     request,
                     next_state,
@@ -91,7 +90,7 @@ impl<'js> FromJs<'js> for Step {
                 let programs = read_programs(&fields)?;
                 let input = JsData::from_js(&fields.value("input")?)
                     .map_err(|error| fields.conversion_error("input", error))?;
-                let next_state = read_next_state(ctx, &fields)?;
+                let next_state = read_next_state(&fields)?;
                 Ok(Step::Compute {
                     programs,
                     input,
@@ -102,7 +101,7 @@ impl<'js> FromJs<'js> for Step {
                 let url = fields.required("url")?;
                 let title = fields.optional("title")?;
                 let user_agent = fields.required("user_agent")?;
-                let next_state = read_next_state(ctx, &fields)?;
+                let next_state = read_next_state(&fields)?;
                 Ok(Step::Webview {
                     url,
                     title,
@@ -154,12 +153,14 @@ fn read_programs(fields: &Fields<'_>) -> JsResult<Vec<String>> {
     Ok(programs)
 }
 
-fn read_next_state<'js>(ctx: &Ctx<'js>, fields: &Fields<'js>) -> JsResult<Option<OpaqueJsValue>> {
+fn read_next_state(fields: &Fields<'_>) -> JsResult<Option<JsData>> {
     let value = fields.value("next_state")?;
     if value.is_undefined() || value.is_null() {
         return Ok(None);
     }
-    Ok(Some(OpaqueJsValue::save(ctx, value)))
+    JsData::from_js(&value)
+        .map(Some)
+        .map_err(|error| fields.conversion_error("next_state", error))
 }
 
 // ---------------------------------------------------------------------------
@@ -447,23 +448,17 @@ mod tests {
                 else {
                     panic!("expected request step");
                 };
-                next_state.expect("state");
+                let state = next_state.expect("state");
+                assert!(matches!(state, JsData::Obj(_)));
+                assert!(state.measure() > 0);
                 Ok(Ok(()))
             })
             .unwrap();
 
-        let mut sandbox = Sandbox::new(Duration::from_secs(5)).unwrap();
-        let object = sandbox
-            .eval_object(
-                "({type:'request', request:{url:'https://example.com'}, next_state:()=>1})",
-            )
-            .unwrap();
-        object
-            .with_realm(|_ctx, object| {
-                Step::decode(&object.into_value()).expect("function state stays in the feed realm");
-                Ok(Ok(()))
-            })
-            .unwrap();
+        let error =
+            step_error("({type:'request', request:{url:'https://example.com'}, next_state:()=>1})");
+        assert!(error.contains("next_state"));
+        assert!(error.contains("functions cannot be copied across realms"));
     }
 
     #[test]

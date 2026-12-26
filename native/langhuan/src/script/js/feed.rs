@@ -9,9 +9,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use tokio::time::sleep;
 use tokio_stream::StreamExt as _;
 
-use super::bridge::{
-    Event, JsData, OpaqueJsValue, OperationSpec, ParsedAuth, Round, Step, StepOutcome,
-};
+use super::bridge::{Event, JsData, OperationSpec, ParsedAuth, Round, Step, StepOutcome};
 use super::prelude::PRELUDE;
 use super::sandbox::{JsFunction, JsObject, Sandbox};
 
@@ -627,7 +625,7 @@ impl JsFeed {
         // `state` threads a bounded, realm-independent copy between rounds;
         // executed step's result is carried as `outcome` and consumed by the
         // next round.
-        let mut state: Option<OpaqueJsValue> = None;
+        let mut state: Option<JsData> = None;
         let mut outcome: Option<StepOutcome> = None;
         let mut steps_left = MAX_INTERNAL_STEPS;
 
