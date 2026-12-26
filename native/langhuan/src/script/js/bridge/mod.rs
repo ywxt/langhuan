@@ -28,7 +28,7 @@ mod step;
     feature = "js-protobuf"
 ))]
 pub(super) use convert::{Decoder, JsData, TypedArrayBytes};
-pub(super) use event::{Event, OperationSpec, Round, StepOutcome};
+pub(super) use event::{Event, OpaqueJsValue, OperationSpec, Round, StepOutcome};
 #[cfg(feature = "js-crypto")]
 pub(super) use fields::Fields;
 pub(super) use step::{FromReturn, ParsedAuth, Step};

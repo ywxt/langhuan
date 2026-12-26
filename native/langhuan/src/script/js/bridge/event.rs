@@ -3,10 +3,37 @@
 //! through the rquickjs [`IntoJs`] trait, so no JSON round trip stands
 //! between host data and the script that consumes it.
 
-use rquickjs::{Array, Ctx, IntoJs, Object, Value as JsValue};
+use rquickjs::{Array, Ctx, IntoJs, Object, Persistent, Value as JsValue};
 use serde_json::Value;
 
 use super::convert::JsData;
+
+/// Persistent reducer state that remains in the feed realm between rounds.
+pub struct OpaqueJsValue(Persistent<JsValue<'static>>);
+
+impl std::fmt::Debug for OpaqueJsValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OpaqueJsValue")
+    }
+}
+
+unsafe impl Send for OpaqueJsValue {}
+
+impl OpaqueJsValue {
+    pub fn save<'js>(ctx: &Ctx<'js>, value: JsValue<'js>) -> Self {
+        Self(Persistent::save(ctx, value))
+    }
+
+    fn restore<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<JsValue<'js>> {
+        self.0.clone().restore(ctx)
+    }
+}
+
+impl<'js> IntoJs<'js> for &OpaqueJsValue {
+    fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<JsValue<'js>> {
+        self.restore(ctx)
+    }
+}
 use crate::feed::{AuthPageContext, CookieEntry, WebviewSnapshot};
 use crate::http::{HttpRequest, HttpResponse};
 
@@ -34,7 +61,7 @@ pub enum StepOutcome {
 /// One reducer round: everything the event carries besides the operation.
 pub struct Round<'a> {
     pub cursor: &'a JsData,
-    pub state: Option<&'a JsData>,
+    pub state: Option<&'a OpaqueJsValue>,
     pub outcome: Option<StepOutcome>,
     pub auth: Option<&'a Value>,
 }

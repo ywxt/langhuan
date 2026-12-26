@@ -410,9 +410,15 @@ impl<'js> Decoder<'js> {
                 UnsupportedPolicy::Omit => return Ok(None),
                 UnsupportedPolicy::Error => {
                     return Err(Error::javascript(if value.is_function() {
-                        "functions cannot be returned to the host"
-                    } else {
+                        if T::JSON {
+                            "functions cannot be returned to the host"
+                        } else {
+                            "functions cannot be copied across realms"
+                        }
+                    } else if T::JSON {
                         "symbols cannot be returned to the host"
+                    } else {
+                        "symbols cannot be copied across realms"
                     }));
                 }
             }

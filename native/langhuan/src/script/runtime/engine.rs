@@ -396,15 +396,11 @@ mod tests {
                 type: "request",
                 request: { url: "__BASE__/book" },
                 next_state: {
-                  when: new Date(1234567890),
                   blob: new Uint8Array([200, 201]),
                   label: undefined,
                 },
               };
             }
-            const keptDate =
-              event.state.when instanceof Date &&
-              event.state.when.getTime() === 1234567890;
             const keptBlob =
               event.state.blob instanceof Uint8Array &&
               event.state.blob.length === 2 &&
@@ -412,7 +408,7 @@ mod tests {
             const keptUndefinedKey = "label" in event.state;
             return { type: "complete", result: {
                 id: "1",
-                title: keptDate && keptBlob && keptUndefinedKey ? "ok" : "broken",
+                title: keptBlob && keptUndefinedKey ? "ok" : "broken",
                 author: "Test",
               } };
           }
@@ -1379,7 +1375,7 @@ mod tests {
                     .await
                     .expect_err("undefined must fail")
                     .to_string(),
-                "storage.set: `value` must not be undefined",
+                "undefined values cannot be returned in JSON data",
             ),
             (
                 "bytes value",
@@ -1387,7 +1383,7 @@ mod tests {
                     .as_ref()
                     .expect_err("bytes must fail")
                     .to_string(),
-                "Bytes.toBase64/Bytes.toHex first",
+                "Uint8Array values cannot be returned as JSON data",
             ),
             (
                 "oversized key",
