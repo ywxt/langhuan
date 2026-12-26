@@ -421,9 +421,15 @@ mod tests {
         let nested = root.optional_object("nested").unwrap().unwrap();
         let next = nested.function::<JsData>("next").unwrap();
         drop((nested, root, sandbox));
-        assert_eq!(next.call((1,)).unwrap().into_json(), serde_json::json!(41));
+        assert_eq!(
+            next.call((1,)).unwrap().try_into_json().unwrap(),
+            serde_json::json!(41)
+        );
         std::thread::spawn(move || {
-            assert_eq!(next.call((2,)).unwrap().into_json(), serde_json::json!(43));
+            assert_eq!(
+                next.call((2,)).unwrap().try_into_json().unwrap(),
+                serde_json::json!(43)
+            );
         })
         .join()
         .unwrap();
@@ -631,7 +637,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            result.into_json(),
+            result.try_into_json().unwrap(),
             serde_json::json!({
                 "value": 42,
                 "evalType": "function",
@@ -652,7 +658,10 @@ mod tests {
             Duration::from_secs(5),
         )
         .unwrap();
-        assert_eq!(next.into_json(), serde_json::json!("undefined"));
+        assert_eq!(
+            next.try_into_json().unwrap(),
+            serde_json::json!("undefined")
+        );
     }
 
     #[test]
@@ -671,7 +680,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            result.into_json(),
+            result.try_into_json().unwrap(),
             serde_json::json!({
                 "length": 3,
                 "first": 7,
